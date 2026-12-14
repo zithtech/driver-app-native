@@ -23,10 +23,16 @@ import {
     getInitialNotification,
     AuthorizationStatus,
 } from '@react-native-firebase/messaging';
-import notifee, { AndroidImportance } from '@notifee/react-native';
+import notifee, {
+    AndroidCategory,
+    AndroidImportance,
+    EventType,
+} from '@notifee/react-native';
 import { globalEmitter, EVENTS } from '../utils/EventEmitter';
 import { displayCustomNotification, isRideNotificationRejected } from './CustomNotificationService';
 import { Platform } from 'react-native';
+import { API_URL } from '../constant/config';
+import { storage } from '../service/utils/storage';
 
 /* ================================================================
    CONSTANTS
@@ -34,6 +40,28 @@ import { Platform } from 'react-native';
 
 const CHANNEL_ID = 'ride_requests';
 const GENERAL_CHANNEL_ID = 'general';
+const VIDEO_KYC_CALL_CHANNEL_ID = 'video_kyc_calls_v2';
+
+export interface IncomingVideoKycPayload {
+    sessionId: string;
+    driverId?: string;
+    channelName: string;
+    token: string;
+    uid?: number | string;
+    adminName?: string;
+    callerName?: string;
+    timeoutSeconds?: number | string;
+    expiresAt?: string;
+    autoAccept?: boolean;
+}
+
+let cachedInitialKycCall: IncomingVideoKycPayload | null = null;
+
+export function consumeInitialKycCall(): IncomingVideoKycPayload | null {
+    const call = cachedInitialKycCall;
+    cachedInitialKycCall = null;
+    return call;
+}
 
 /** Notification types that represent ride-related events (handled by in-app UI) */
 const RIDE_NOTIFICATION_TYPES = new Set([
@@ -150,6 +178,121 @@ async function ensureScheduledChannel(): Promise<string> {
     });
 }
 
+async function ensureVideoKycCallChannel(): Promise<string> {
+    if (Platform.OS === 'ios') {
+        await notifee.setNotificationCategories([
+            {
+                id: 'video_kyc_call',
+                actions: [
+                    { id: 'kyc_accept', title: 'Accept', foreground: true },
+                    { id: 'kyc_decline', title: 'Decline', destructive: true },
+                ],
+            },
+        ]);
+    }
+    return await notifee.createChannel({
+        id: VIDEO_KYC_CALL_CHANNEL_ID,
+        name: 'Video KYC Calls',
+        importance: AndroidImportance.HIGH,
+        sound: 'incoming',
+        vibration: true,
+        bypassDnd: true,
+    });
+}
+
+export async function cancelIncomingVideoKycCallNotification(sessionId?: string): Promise<void> {
+    if (!sessionId) return;
+    try {
+        await notifee.cancelNotification(`kyc_call_${sessionId}`);
+    } catch {
+        // ignore
+    }
+}
+
+async function declineIncomingKycCallHeadless(sessionId?: string, driverId?: string): Promise<void> {
+    if (!sessionId || !API_URL) return;
+    try {
+        const token = await storage.getAccessToken();
+        const base = API_URL.replace(/\/$/, '');
+        await fetch(`${base}/api/kyc/video/driver-decline/${sessionId}`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({
+                driverId,
+                reason: 'Declined from notification',
+            }),
+        });
+    } catch (err) {
+        console.warn('[notificationService] Headless KYC decline failed:', err);
+    }
+}
+
+async function displayIncomingVideoKycCallNotification(
+    rawData?: Record<string, any>,
+): Promise<void> {
+    const sessionId = String(rawData?.sessionId || '');
+    if (!sessionId) return;
+
+    const channelId = await ensureVideoKycCallChannel();
+    const title = String(rawData?.callerName || rawData?.title || 'Incoming Video KYC Call');
+    const body = String(
+        rawData?.body || 'T2Drive Admin is calling to verify your documents. Tap to answer.',
+    );
+
+    const safeData: Record<string, string> = {};
+    if (rawData) {
+        Object.entries(rawData).forEach(([k, v]) => {
+            if (v !== undefined && v !== null) {
+                safeData[k] = String(v);
+            }
+        });
+    }
+
+    await notifee.displayNotification({
+        id: `kyc_call_${sessionId}`,
+        title,
+        body,
+        data: safeData,
+        android: {
+            channelId,
+            importance: AndroidImportance.HIGH,
+            category: AndroidCategory.CALL,
+            smallIcon: 'ic_launcher',
+            ongoing: true,
+            autoCancel: false,
+            timeoutAfter: Number(rawData?.timeoutSeconds || 45) * 1000,
+            loopSound: true,
+            sound: 'incoming',
+            vibrationPattern: [300, 600, 300, 600],
+            pressAction: { id: 'default', launchActivity: 'default' },
+            fullScreenAction: { id: 'default', launchActivity: 'default' },
+            actions: [
+                {
+                    title: 'Accept',
+                    pressAction: { id: 'kyc_accept', launchActivity: 'default' },
+                },
+                {
+                    title: 'Decline',
+                    pressAction: { id: 'kyc_decline' },
+                },
+            ],
+        },
+        ios: {
+            sound: 'default',
+            categoryId: 'video_kyc_call',
+            interruptionLevel: 'timeSensitive',
+            foregroundPresentationOptions: {
+                badge: true,
+                sound: true,
+                banner: true,
+            },
+        },
+    });
+}
+
 /* ================================================================
    REQUEST PERMISSION
    ================================================================ */
@@ -217,6 +360,19 @@ export function setupForegroundHandler(): () => void {
                     [{ text: 'OK', onPress: () => logoutUser(store.dispatch) }],
                     { cancelable: false }
                 );
+                return;
+            }
+
+            // 0b. Handle incoming Video KYC call signals in foreground (handled by Top Big Call Banner)
+            if (type === 'VIDEO_KYC_INCOMING_CALL') {
+                globalEmitter.emit(EVENTS.VIDEO_KYC_INCOMING_CALL, remoteMessage.data);
+                return;
+            }
+
+            if (type === 'VIDEO_KYC_CALL_CANCELLED' || type === 'VIDEO_KYC_CALL_MISSED') {
+                const sid = remoteMessage.data?.sessionId ? String(remoteMessage.data.sessionId) : undefined;
+                await cancelIncomingVideoKycCallNotification(sid);
+                globalEmitter.emit(EVENTS.VIDEO_KYC_CALL_ENDED, remoteMessage.data);
                 return;
             }
 
@@ -316,10 +472,75 @@ const ASSIGNMENT_TYPES = new Set([
 ]);
 
 export function setupBackgroundHandler(): void {
+    notifee.onBackgroundEvent(async ({ type, detail }) => {
+        const data = (detail.notification?.data || {}) as Record<string, any>;
+        const notifType = getNotificationType(data as Record<string, string>);
+        if (notifType !== 'VIDEO_KYC_INCOMING_CALL') return;
+
+        const sessionId = String(data.sessionId || '');
+        if (type === EventType.ACTION_PRESS && detail.pressAction?.id === 'kyc_decline') {
+            await cancelIncomingVideoKycCallNotification(sessionId);
+            await declineIncomingKycCallHeadless(sessionId, data.driverId ? String(data.driverId) : undefined);
+            return;
+        }
+
+        if (
+            type === EventType.PRESS ||
+            (type === EventType.ACTION_PRESS && detail.pressAction?.id === 'kyc_accept')
+        ) {
+            await cancelIncomingVideoKycCallNotification(sessionId);
+            const payload: IncomingVideoKycPayload = {
+                sessionId,
+                driverId: data.driverId ? String(data.driverId) : undefined,
+                channelName: String(data.channelName || ''),
+                token: String(data.token || ''),
+                uid: data.uid !== undefined ? Number(data.uid) : 0,
+                adminName: data.adminName ? String(data.adminName) : undefined,
+                callerName: data.callerName ? String(data.callerName) : undefined,
+                timeoutSeconds: data.timeoutSeconds,
+                expiresAt: data.expiresAt ? String(data.expiresAt) : undefined,
+                autoAccept: detail.pressAction?.id === 'kyc_accept',
+            };
+            cachedInitialKycCall = payload;
+            globalEmitter.emit(EVENTS.VIDEO_KYC_INCOMING_CALL, payload);
+        }
+    });
+
     setBackgroundMessageHandler(getMessaging(), async remoteMessage => {
         console.log('📩 Background message:', JSON.stringify(remoteMessage.data));
 
         const type = getNotificationType(remoteMessage.data as Record<string, string>);
+
+        // 0b. Handle Incoming / Cancelled / Missed Video KYC Call Push
+        if (type === 'VIDEO_KYC_INCOMING_CALL') {
+            await displayIncomingVideoKycCallNotification(remoteMessage.data as Record<string, any>);
+            return;
+        }
+
+        if (type === 'VIDEO_KYC_CALL_CANCELLED') {
+            const sid = remoteMessage.data?.sessionId ? String(remoteMessage.data.sessionId) : undefined;
+            await cancelIncomingVideoKycCallNotification(sid);
+            return;
+        }
+
+        if (type === 'VIDEO_KYC_CALL_MISSED') {
+            const sid = remoteMessage.data?.sessionId ? String(remoteMessage.data.sessionId) : undefined;
+            await cancelIncomingVideoKycCallNotification(sid);
+            const chId = await ensureGeneralChannel();
+            await notifee.displayNotification({
+                id: `kyc_missed_${sid || Date.now()}`,
+                title: String(remoteMessage.data?.title || 'Missed Video KYC Call'),
+                body: String(remoteMessage.data?.body || 'You missed a Video KYC call from T2Drive Admin.'),
+                android: {
+                    channelId: chId,
+                    importance: AndroidImportance.HIGH,
+                    smallIcon: 'ic_launcher',
+                    pressAction: { id: 'default' },
+                },
+                data: remoteMessage.data,
+            });
+            return;
+        }
 
         // 0. Handle FORCE_LOGOUT
         if (type === 'FORCE_LOGOUT') {
@@ -458,8 +679,26 @@ import { getInitialRideRequest } from './CustomNotificationService';
     try { 
         return Promise.all([
             getInitialNotification(getMessaging()),
-            getInitialRideRequest()
-        ]).then(([remoteMessage, customMessage]) => {
+            getInitialRideRequest(),
+            notifee.getInitialNotification(),
+        ]).then(([remoteMessage, customMessage, notifeeInitial]) => {
+            if (notifeeInitial?.notification?.data) {
+                const nData = notifeeInitial.notification.data as Record<string, any>;
+                if (getNotificationType(nData as Record<string, string>) === 'VIDEO_KYC_INCOMING_CALL') {
+                    cachedInitialKycCall = {
+                        sessionId: String(nData.sessionId || ''),
+                        driverId: nData.driverId ? String(nData.driverId) : undefined,
+                        channelName: String(nData.channelName || ''),
+                        token: String(nData.token || ''),
+                        uid: nData.uid !== undefined ? Number(nData.uid) : 0,
+                        adminName: nData.adminName ? String(nData.adminName) : undefined,
+                        callerName: nData.callerName ? String(nData.callerName) : undefined,
+                        timeoutSeconds: nData.timeoutSeconds,
+                        expiresAt: nData.expiresAt ? String(nData.expiresAt) : undefined,
+                        autoAccept: notifeeInitial.pressAction?.id === 'kyc_accept',
+                    };
+                }
+            }
             return (customMessage ? { data: customMessage } : remoteMessage) as FirebaseMessagingTypes.RemoteMessage | null;
         });
     } catch(e) { 
@@ -488,7 +727,7 @@ import { getInitialRideRequest } from './CustomNotificationService';
         }
 
         // Emit after a short delay to ensure app navigation and listeners are ready
-        if (isValidRideNotification(remoteMessage.data as Record<string, string>) || type === 'PLAN_EXPIRY_REMINDER' || type === 'SCHEDULED_REMINDER' || type === 'CHAT_MESSAGE') {
+        if (isValidRideNotification(remoteMessage.data as Record<string, string>) || type === 'LOW_WALLET_BALANCE' || type === 'WALLET_TRANSACTION' || type === 'SCHEDULED_REMINDER' || type === 'CHAT_MESSAGE') {
             setTimeout(() => {
                 // 🛡️ Prevent duplicate processing: Only emit if it hasn't been consumed directly by a hook
                 if (cachedInitialNotification) {
@@ -519,13 +758,17 @@ export function setupNotificationOpenedHandler(
             return;
         }
 
-        if (isValidRideNotification(data as Record<string, string>)) {
+        if (type === 'VIDEO_KYC_INCOMING_CALL') {
+            globalEmitter.emit(EVENTS.VIDEO_KYC_INCOMING_CALL, data);
+        } else if (isValidRideNotification(data as Record<string, string>)) {
             // Emit so useRideFeed can verify the trip and show the card
             globalEmitter.emit(EVENTS.NOTIFICATION_OPENED, data);
         } else if (type === 'SCHEDULED_REMINDER') {
             navigate('ScheduledRides');
-        } else if (type === 'PLAN_EXPIRY_REMINDER') {
+        } else if (type === 'LOW_WALLET_BALANCE') {
             navigate('RechargePlanScreen');
+        } else if (type === 'WALLET_TRANSACTION') {
+            navigate('RideWalletScreen');
         } else if (type === 'SUPPORT_REPLY') {
             navigate('HelpCenter_Nav', { openChat: true });
         } else if (type === 'CHAT_MESSAGE') {
@@ -546,14 +789,40 @@ export function setupNotificationOpenedHandler(
     const unsubscribeEmitter = globalEmitter.on(EVENTS.NOTIFICATION_OPENED, (data) => {
         const type = getNotificationType(data as Record<string, string>);
         // Only handle non-ride notifications here to avoid conflict with useRideFeed
-        if (type === 'PLAN_EXPIRY_REMINDER' || type === 'SCHEDULED_REMINDER' || type === 'CHAT_MESSAGE') {
+        if (type === 'LOW_WALLET_BALANCE' || type === 'WALLET_TRANSACTION' || type === 'SCHEDULED_REMINDER' || type === 'CHAT_MESSAGE') {
             console.log('✅ [Emitter] Handling cold-start navigation for:', type);
             handleNotificationAction(data);
+        }
+    });
+
+    // 3. Notifee foreground tap / action button handler (for heads-up KYC calls)
+    const unsubscribeNotifee = notifee.onForegroundEvent(async ({ type, detail }) => {
+        const data = (detail.notification?.data || {}) as Record<string, any>;
+        if (getNotificationType(data as Record<string, string>) !== 'VIDEO_KYC_INCOMING_CALL') return;
+
+        const sessionId = String(data.sessionId || '');
+        if (type === EventType.ACTION_PRESS && detail.pressAction?.id === 'kyc_decline') {
+            await cancelIncomingVideoKycCallNotification(sessionId);
+            await declineIncomingKycCallHeadless(sessionId, data.driverId ? String(data.driverId) : undefined);
+            globalEmitter.emit(EVENTS.VIDEO_KYC_CALL_ENDED, { sessionId });
+            return;
+        }
+
+        if (
+            type === EventType.PRESS ||
+            (type === EventType.ACTION_PRESS && detail.pressAction?.id === 'kyc_accept')
+        ) {
+            await cancelIncomingVideoKycCallNotification(sessionId);
+            globalEmitter.emit(EVENTS.VIDEO_KYC_INCOMING_CALL, {
+                ...data,
+                autoAccept: detail.pressAction?.id === 'kyc_accept',
+            });
         }
     });
 
     return () => {
         unsubscribeFCM();
         unsubscribeEmitter();
+        unsubscribeNotifee();
     };
 }

@@ -9,6 +9,7 @@ import {
   TextInput,
   ScrollView,
   KeyboardAvoidingView,
+  ToastAndroid,
 } from 'react-native';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useTheme } from '@react-navigation/native';
@@ -49,8 +50,8 @@ const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
 /* ================= SCREEN ================= */
 
 const DocumentUploadScreen: React.FC<any> = ({ navigation, route }) => {
-  const { doc } = route.params; // We now pass the full doc object
-  const { side, labelKey, backendType, key: docKey } = doc;
+  const { doc } = route?.params || {}; // We now pass the full doc object
+  const { side = ['front'], labelKey = 'document', backendType = 'document', key: docKey = 'Document' } = doc || {};
 
   const { colors, fonts } = useTheme() as any;
   const { theme, isDark } = useAppTheme();
@@ -611,6 +612,12 @@ const DocumentUploadScreen: React.FC<any> = ({ navigation, route }) => {
       };
 
       const profileUpdate: any = { documents: updatedDocs };
+      const returnedStatus = saveResult?.data?.onboarding_status || saveResult?.onboarding_status;
+      if (returnedStatus) {
+        profileUpdate.onboarding_status = returnedStatus;
+      } else if (!user?.onboarding_status || user?.onboarding_status === 'ADDRESS_COMPLETED') {
+        profileUpdate.onboarding_status = 'DOCS_UPLOADING';
+      }
 
       if (cleanedDocNum && Array.isArray(user?.documents_data)) {
         profileUpdate.documents_data = user.documents_data.map((d: any) =>
@@ -643,15 +650,42 @@ const DocumentUploadScreen: React.FC<any> = ({ navigation, route }) => {
       setIsSubmitting(false);
       setUploadStage(null);
 
-      showToast({
-        type: 'success',
-        message: t('upload_successful_msg', 'Your document uploaded successfully.'),
-        duration: 3000,
-      });
+      const getDocumentDisplayName = (): string => {
+        const type = (backendType || docKey || '').toLowerCase();
+        if (type.includes('driving') || type.includes('license') || type.includes('licence')) {
+          return String(t('driving_license', 'Driving License'));
+        }
+        if (type.includes('selfie') || type.includes('profile')) {
+          return String(t('profile_photo', 'Profile Photo'));
+        }
+        if (type.includes('aadhar') || type.includes('aadhaar')) {
+          return String(t('aadhar_card', 'Aadhaar Card'));
+        }
+        if (type.includes('pan')) {
+          return String(t('pan_card', 'PAN Card'));
+        }
+        if (type.includes('police')) {
+          return String(t('police_verification', 'Police Verification'));
+        }
+        return String(labelKey ? t(labelKey, labelKey) : t('document', 'Document'));
+      };
+
+      const docDisplayName = getDocumentDisplayName();
+      const successMessage = `${docDisplayName} uploaded`;
+
+      if (Platform.OS === 'android') {
+        ToastAndroid.show(successMessage, ToastAndroid.SHORT);
+      } else {
+        showToast({
+          type: 'success',
+          message: successMessage,
+          duration: 2500,
+        });
+      }
 
       setTimeout(() => {
         navigation.goBack();
-      }, 1500);
+      }, 1000);
     } catch (error: any) {
       setIsSubmitting(false);
       setUploadStage(null);

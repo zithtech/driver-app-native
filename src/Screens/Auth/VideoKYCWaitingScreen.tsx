@@ -33,7 +33,13 @@ import {
   useTimeoutVideoKycToScheduleMutation,
   useLazyGetScheduledKycAppointmentQuery,
 } from '../../service/driverApi';
-import { VideoKYCCall_Nav, DocumentScreen_Nav } from '../../Navigations/navigations';
+import moment from 'moment';
+import {
+  VideoKYCCall_Nav,
+  DocumentScreen_Nav,
+  VerificationSuccessScreen_Nav,
+  DrivingTestIntro_Nav,
+} from '../../Navigations/navigations';
 import { requestVideoKycPermissions, goToSettings } from '../../utils/permissionUtils';
 import { useResponsive } from '../../lib/scale';
 
@@ -181,9 +187,88 @@ const VideoKYCWaitingScreen = ({ navigation }: any) => {
     });
   }, [navigation, sessionId, dispatch, triggerHaptic, showToast, t]);
 
-  // 1. Initial Video KYC Request
+  // 1. Initial Video KYC Request (with cold-start / reopen session restoration)
   useEffect(() => {
     let isMounted = true;
+
+    const applyExistingOrResponse = (payload: any): boolean => {
+      if (!payload || !isMounted) return false;
+      const d = payload?.data || payload;
+      const status = (d?.status || '').toUpperCase();
+      const sid = d?.sessionId || `kyc_${user?.driverId}_${Date.now()}`;
+
+      if (status === 'IN_CALL' && d?.channelName && d?.token) {
+        hasNavigatedRef.current = true;
+        setSessionId(sid);
+        dispatch(setUser({ onboarding_status: 'VIDEO_KYC_IN_PROGRESS' }));
+        navigation.replace(VideoKYCCall_Nav, {
+          sessionId: sid,
+          channelName: d.channelName,
+          token: d.token,
+          uid: typeof d.uid === 'number' ? d.uid : 0,
+          adminName: d.adminName,
+        });
+        return true;
+      }
+
+      if (status === 'COMPLETED' || status === 'APPROVED') {
+        hasNavigatedRef.current = true;
+        dispatch(setUser({ onboarding_status: 'KYC_VERIFIED', kyc_status: 'verified' }));
+        navigation.replace(DrivingTestIntro_Nav);
+        return true;
+      }
+
+      if (status === 'REJECTED') {
+        hasNavigatedRef.current = true;
+        dispatch(setUser({ onboarding_status: 'DOCS_REJECTED', kyc_status: 'rejected' }));
+        showToast({ message: d?.remarks || 'Verification was rejected. Please review documents.', type: 'error' });
+        navigation.replace(DocumentScreen_Nav);
+        return true;
+      }
+
+      if (status === 'SCHEDULED' || d?.scheduledSlot || d?.slot) {
+        const slot = d?.scheduledSlot || d?.slot;
+        if (slot) {
+          setSessionId(sid);
+          setScheduledAppointment({
+            date: slot.date,
+            startTime: slot.startTime,
+            endTime: slot.endTime,
+            adminName: slot.adminName || d?.adminName,
+            adminId: slot.adminId,
+            slotId: slot.slotId,
+          });
+          setPhase('SCHEDULED');
+          dispatch(setUser({ onboarding_status: 'VIDEO_KYC_SCHEDULED' }));
+          socketService.joinKycSession(sid, user.driverId);
+          setIsInitializing(false);
+          return true;
+        }
+      }
+
+      if (status === 'PENDING_SCHEDULING') {
+        setSessionId(sid);
+        setPhase('PENDING_SCHEDULING');
+        dispatch(setUser({ onboarding_status: 'VIDEO_KYC_PENDING_SCHEDULING' }));
+        socketService.joinKycSession(sid, user.driverId);
+        setIsInitializing(false);
+        return true;
+      }
+
+      if (status === 'QUEUED' || status === 'WAITING' || status === 'REQUESTED' || status === 'RETRYING') {
+        setSessionId(sid);
+        if (d?.position !== undefined) setQueuePosition(d.position);
+        const isRetrying = status === 'RETRYING' || user?.onboarding_status === 'VIDEO_KYC_RETRYING';
+        setPhase(isRetrying ? 'AUTO_RETRY' : 'INITIAL_WAIT');
+        setCountdown(WAIT_PHASE_DURATION_SECONDS);
+        dispatch(setUser({ onboarding_status: isRetrying ? 'VIDEO_KYC_RETRYING' : 'VIDEO_KYC_WAITING' }));
+        socketService.joinKycSession(sid, user.driverId);
+        setIsInitializing(false);
+        return true;
+      }
+
+      return false;
+    };
 
     const initializeKyc = async () => {
       // Camera & Mic Permissions
@@ -193,8 +278,25 @@ const VideoKYCWaitingScreen = ({ navigation }: any) => {
           t('permission_required', 'Permissions Required'),
           t('video_kyc_permission_required', 'Camera and microphone permissions are required for Video KYC.'),
           [
-            { text: t('cancel', 'Cancel'), onPress: () => navigation.goBack(), style: 'cancel' },
-            { text: t('go_to_settings', 'Settings'), onPress: () => { goToSettings(); navigation.goBack(); } },
+            {
+              text: t('cancel', 'Cancel'),
+              onPress: () =>
+                navigation.canGoBack()
+                  ? navigation.goBack()
+                  : navigation.replace(VerificationSuccessScreen_Nav),
+              style: 'cancel',
+            },
+            {
+              text: t('go_to_settings', 'Settings'),
+              onPress: () => {
+                goToSettings();
+                if (navigation.canGoBack()) {
+                  navigation.goBack();
+                } else {
+                  navigation.replace(VerificationSuccessScreen_Nav);
+                }
+              },
+            },
           ]
         );
         return;
@@ -202,7 +304,7 @@ const VideoKYCWaitingScreen = ({ navigation }: any) => {
 
       if (!user?.driverId) {
         showToast({ message: 'Driver ID not found', type: 'error' });
-        navigation.goBack();
+        navigation.replace(DocumentScreen_Nav);
         return;
       }
 
@@ -213,60 +315,55 @@ const VideoKYCWaitingScreen = ({ navigation }: any) => {
       try {
         setIsInitializing(true);
 
+        // First check if a session already exists on server (handles close & reopen cleanly)
+        const existingStatus = await getVideoKycStatus({ driverId: user.driverId })
+          .unwrap()
+          .catch(() => null);
+        if (applyExistingOrResponse(existingStatus)) {
+          return;
+        }
+
         const res = await requestVideoKyc({ driverId: user.driverId }).unwrap();
         if (isMounted) {
+          if (applyExistingOrResponse(res)) {
+            return;
+          }
+
           const sid = res?.sessionId || res?.data?.sessionId || `kyc_${user.driverId}_${Date.now()}`;
           setSessionId(sid);
           if (res?.position) setQueuePosition(res.position);
 
-          // If session is already connected/accepted by officer, jump directly to active call
-          if (res?.status === 'IN_CALL' || res?.data?.status === 'IN_CALL') {
-            const callData = res?.data || res;
-            dispatch(setUser({ onboarding_status: 'VIDEO_KYC_IN_PROGRESS' }));
-            navigation.replace(VideoKYCCall_Nav, {
-              sessionId: sid,
-              channelName: callData.channelName,
-              token: callData.token,
-              uid: callData.uid,
-              adminName: callData.adminName,
-            });
-            return;
-          }
-
-          // Check if server returned already scheduled appointment
-          if (res?.scheduledSlot || res?.data?.scheduledSlot) {
-            const slot = res?.scheduledSlot || res?.data?.scheduledSlot;
-            setScheduledAppointment({
-              date: slot.date,
-              startTime: slot.startTime,
-              endTime: slot.endTime,
-              adminName: slot.adminName,
-              adminId: slot.adminId,
-            });
-            setPhase('SCHEDULED');
-            dispatch(setUser({ onboarding_status: 'VIDEO_KYC_SCHEDULED' }));
-          } else {
-            setPhase('INITIAL_WAIT');
-            setCountdown(WAIT_PHASE_DURATION_SECONDS);
-            dispatch(setUser({ onboarding_status: 'VIDEO_KYC_WAITING' }));
-          }
+          setPhase('INITIAL_WAIT');
+          setCountdown(WAIT_PHASE_DURATION_SECONDS);
+          dispatch(setUser({ onboarding_status: 'VIDEO_KYC_WAITING' }));
 
           socketService.joinKycSession(sid, user.driverId);
           socketService.emitKycRequest(user.driverId);
           setIsInitializing(false);
         }
       } catch (err: any) {
-        console.warn('Video KYC request error (fallback to local session):', err);
-        if (isMounted) {
-          const sid = `kyc_${user.driverId}_${Date.now()}`;
-          setSessionId(sid);
-          setQueuePosition(1);
-          setPhase('INITIAL_WAIT');
-          setCountdown(WAIT_PHASE_DURATION_SECONDS);
-          socketService.joinKycSession(sid, user.driverId);
-          socketService.emitKycRequest(user.driverId);
-          setIsInitializing(false);
+        console.warn('Video KYC request error:', err);
+        if (!isMounted) return;
+
+        // If backend explicitly blocks Video KYC because documents aren't verified yet, enforce the gate
+        if (err?.status === 400 || err?.status === 403) {
+          showToast({
+            message: err?.data?.message || t('verify_docs_first', 'Please complete document verification first.'),
+            type: 'error',
+          });
+          navigation.replace(DocumentScreen_Nav);
+          return;
         }
+
+        const sid = `kyc_${user.driverId}_${Date.now()}`;
+        setSessionId(sid);
+        setQueuePosition(1);
+        setPhase('INITIAL_WAIT');
+        setCountdown(WAIT_PHASE_DURATION_SECONDS);
+        dispatch(setUser({ onboarding_status: 'VIDEO_KYC_WAITING' }));
+        socketService.joinKycSession(sid, user.driverId);
+        socketService.emitKycRequest(user.driverId);
+        setIsInitializing(false);
       }
     };
 
@@ -466,7 +563,23 @@ const VideoKYCWaitingScreen = ({ navigation }: any) => {
           return;
         }
 
-        // B. If appointment has been scheduled by admin
+        // B. If Video KYC was completed/approved
+        if (!hasNavigatedRef.current && (statusData?.status === 'COMPLETED' || statusData?.status === 'APPROVED')) {
+          hasNavigatedRef.current = true;
+          dispatch(setUser({ onboarding_status: 'KYC_VERIFIED', kyc_status: 'verified' }));
+          navigation.replace(DrivingTestIntro_Nav);
+          return;
+        }
+
+        // C. If rejected
+        if (!hasNavigatedRef.current && statusData?.status === 'REJECTED') {
+          hasNavigatedRef.current = true;
+          dispatch(setUser({ onboarding_status: 'DOCS_REJECTED', kyc_status: 'rejected' }));
+          navigation.replace(DocumentScreen_Nav);
+          return;
+        }
+
+        // D. If appointment has been scheduled by admin
         if (statusData?.status === 'SCHEDULED' || statusData?.scheduledSlot) {
           const slot = statusData?.scheduledSlot || statusData?.slot;
           if (slot && isMounted) {
@@ -480,6 +593,9 @@ const VideoKYCWaitingScreen = ({ navigation }: any) => {
             setPhase('SCHEDULED');
             dispatch(setUser({ onboarding_status: 'VIDEO_KYC_SCHEDULED' }));
           }
+        } else if (statusData?.status === 'PENDING_SCHEDULING' && isMounted) {
+          setPhase('PENDING_SCHEDULING');
+          dispatch(setUser({ onboarding_status: 'VIDEO_KYC_PENDING_SCHEDULING' }));
         } else if (statusData?.position !== undefined && isMounted) {
           setQueuePosition(statusData.position);
         }
@@ -497,7 +613,11 @@ const VideoKYCWaitingScreen = ({ navigation }: any) => {
   // Handle Cancel Request
   const handleCancel = useCallback(() => {
     if (phase === 'PENDING_SCHEDULING' || phase === 'SCHEDULED') {
-      navigation.goBack();
+      if (navigation.canGoBack()) {
+        navigation.goBack();
+      } else {
+        navigation.replace(VerificationSuccessScreen_Nav);
+      }
       return;
     }
 
@@ -519,12 +639,16 @@ const VideoKYCWaitingScreen = ({ navigation }: any) => {
             } catch (e) {
               console.warn('Cancel KYC error:', e);
             }
-            dispatch(setUser({ onboarding_status: 'DOCS_SUBMITTED' }));
+            dispatch(setUser({ onboarding_status: 'DOCUMENTS_VERIFIED' }));
             showToast({
               message: t('video_kyc_cancelled', 'Video KYC request cancelled'),
               type: 'info',
             });
-            navigation.goBack();
+            if (navigation.canGoBack()) {
+              navigation.goBack();
+            } else {
+              navigation.replace(VerificationSuccessScreen_Nav);
+            }
           },
         },
       ]
@@ -549,16 +673,53 @@ const VideoKYCWaitingScreen = ({ navigation }: any) => {
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  useEffect(() => {
+    if (phase !== 'SCHEDULED') return;
+    const interval = setInterval(() => setNowTick(Date.now()), 30000);
+    return () => clearInterval(interval);
+  }, [phase]);
+
   // Determine if Scheduled Call is Ready (within 5 minutes of slot or active)
   const isCallReadyNow = useMemo(() => {
     if (!scheduledAppointment?.startTime) return false;
     try {
-      // In production, compare with slot time; allow instant test join if within slot
-      return false;
+      const dateStr = scheduledAppointment.date || moment().format('YYYY-MM-DD');
+      const startMoment = moment(
+        `${dateStr} ${scheduledAppointment.startTime}`,
+        [
+          'YYYY-MM-DD HH:mm',
+          'YYYY-MM-DD hh:mm A',
+          'YYYY-MM-DD h:mm A',
+          'DD MMM YYYY hh:mm A',
+          'DD MMM YYYY HH:mm',
+          moment.ISO_8601,
+        ],
+        true
+      );
+      const parsedStart = startMoment.isValid()
+        ? startMoment
+        : moment(`${dateStr} ${scheduledAppointment.startTime}`);
+      if (!parsedStart.isValid()) return false;
+
+      const endMoment = scheduledAppointment.endTime
+        ? moment(`${dateStr} ${scheduledAppointment.endTime}`, [
+            'YYYY-MM-DD HH:mm',
+            'YYYY-MM-DD hh:mm A',
+            'YYYY-MM-DD h:mm A',
+            'DD MMM YYYY hh:mm A',
+            'DD MMM YYYY HH:mm',
+            moment.ISO_8601,
+          ])
+        : parsedStart.clone().add(1, 'hour');
+
+      const readyFrom = parsedStart.clone().subtract(5, 'minutes');
+      const now = moment(nowTick);
+      return now.isSameOrAfter(readyFrom) && now.isSameOrBefore(endMoment.isValid() ? endMoment : parsedStart.clone().add(1, 'hour'));
     } catch {
       return false;
     }
-  }, [scheduledAppointment]);
+  }, [scheduledAppointment, nowTick]);
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
@@ -1037,11 +1198,11 @@ const VideoKYCWaitingScreen = ({ navigation }: any) => {
             {/* ACTION BUTTON */}
             <TouchableOpacity
               style={[styles.primaryActionBtn, { backgroundColor: colors.primary }]}
-              onPress={() => navigation.navigate(DocumentScreen_Nav)}
+              onPress={() => navigation.replace(VerificationSuccessScreen_Nav)}
               activeOpacity={0.85}
             >
               <Text style={styles.primaryActionBtnText}>
-                {t('video_kyc_done_for_now', 'Got It • Back to Documents')}
+                {t('video_kyc_done_for_now', 'Got It • Back')}
               </Text>
               <Ionicons name="arrow-forward" size={18} color="#FFF" />
             </TouchableOpacity>
@@ -1151,10 +1312,20 @@ const VideoKYCWaitingScreen = ({ navigation }: any) => {
             {isCallReadyNow ? (
               <TouchableOpacity
                 style={[styles.primaryActionBtn, { backgroundColor: '#10B981' }]}
-                onPress={() => {
-                  // Direct join
-                  if (sessionId) {
-                    socketService.emitKycRequest(user.driverId);
+                onPress={async () => {
+                  triggerHaptic(HapticFeedbackTypes.impactMedium);
+                  setPhase('INITIAL_WAIT');
+                  setCountdown(WAIT_PHASE_DURATION_SECONDS);
+                  dispatch(setUser({ onboarding_status: 'VIDEO_KYC_WAITING' }));
+                  try {
+                    if (user?.driverId) {
+                      await requestVideoKyc({ driverId: user.driverId }).unwrap();
+                      socketService.emitKycRequest(user.driverId);
+                    }
+                  } catch (_) {
+                    if (user?.driverId) {
+                      socketService.emitKycRequest(user.driverId);
+                    }
                   }
                 }}
                 activeOpacity={0.85}
@@ -1187,11 +1358,11 @@ const VideoKYCWaitingScreen = ({ navigation }: any) => {
             {/* BACK BUTTON */}
             <TouchableOpacity
               style={[styles.cancelBtn, { marginTop: 16, borderColor: isDark ? '#374151' : '#CBD5E1' }]}
-              onPress={() => navigation.navigate(DocumentScreen_Nav)}
+              onPress={() => navigation.replace(VerificationSuccessScreen_Nav)}
               activeOpacity={0.8}
             >
               <Text style={{ color: colors.text, fontWeight: '600', fontSize: rms(13) }}>
-                {t('video_kyc_done_for_now', 'Back to Documents')}
+                {t('video_kyc_done_for_now', 'Back')}
               </Text>
             </TouchableOpacity>
           </View>

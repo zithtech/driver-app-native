@@ -40,8 +40,6 @@ import {
   Requests_Nav,
   Blocked_Nav,
   ReferEarn_Nav,
-  SubscriptionHistory_Nav,
-  SubscriptionDetail_Nav,
   VerificationSuccessScreen_Nav,
   VideoKYCWaiting_Nav,
   VideoKYCCall_Nav,
@@ -54,6 +52,11 @@ import {
 } from './navigations';
 
 import { navigationRef } from './navigationRef';
+import {
+  getRestoredRoutes,
+  isOnboardingCompleted,
+  RestoredRouteItem,
+} from '../utils/onboardingNavigation';
 
 /* ---------- STACKS ---------- */
 
@@ -81,6 +84,8 @@ import ProfileDocumentsScreen from '../Screens/Profile/ProfileDocumentsScreen';
 import SosContactsScreen from '../Screens/Profile/SosContactsScreen';
 import ProfileSettingsScreen from '../Screens/Profile/ProfileSettingsScreen';
 import RechargePlanScreen from '../Screens/Profile/SubscriptionPlanScreen';
+import RideWalletScreen from '../Screens/Profile/RideWalletScreen';
+import RechargeSuccessScreen from '../Screens/Profile/RechargeSuccessScreen';
 
 import WalletScreen from '../Screens/Profile/WalletScreen';
 import AddMoneyScreen from '../Screens/Profile/AddMoneyScreen';
@@ -89,10 +94,6 @@ import TransactionDetailScreen from '../Screens/Profile/TransactionDetailScreen'
 import WalletSuccessScreen from '../Screens/Profile/WalletSuccessScreen';
 import WalletPinSetupScreen from '../Screens/Profile/WalletPinSetupScreen';
 import ReferEarnScreen from '../Screens/Profile/ReferEarnScreen';
-import SubscriptionSuccessScreen from '../Screens/Profile/SubscriptionSuccessScreen';
-import SubscriptionHistoryScreen from '../Screens/Profile/SubscriptionHistoryScreen';
-import SubscriptionDetailScreen from '../Screens/Profile/SubscriptionDetailScreen';
-import SubscriptionRequiredScreen from '../Screens/Profile/SubscriptionRequiredScreen';
 import PaymentFailedScreen from '../Screens/Profile/PaymentFailedScreen';
 
 import PickupMapScreen from '../Screens/Requests/PickupMapScreen';
@@ -149,13 +150,14 @@ const Stack = createStackNavigator();
 
 const RootNavigation = () => {
   // 1. Core Hooks (Always called, always in same order)
-  const { isBootstrapping } = useAuthBootstrap();
+  const { isBootstrapping, savedRoute, hasPendingDrivingTestCompletion } = useAuthBootstrap();
   const user = useSelector((state: RootState) => state.userSlice.user);
   const currentRide = useSelector((state: RootState) => state.ride.currentRide);
   const dispatch = useDispatch();
   const { showAlert } = useAlert();
   const { t } = useTranslation();
   const isHandlingCancellation = useRef(false);
+  const hasRestoredStackRef = useRef(false);
 
   const tripId = currentRide?.trip_id || (currentRide as any)?.id;
   const isAuthenticated = !!user?.accessToken;
@@ -394,37 +396,104 @@ const RootNavigation = () => {
       OnboardingFinalStatus_Nav,
     ];
 
-    const KYC_SCREENS = [
-      VideoKYCWaiting_Nav,
-      VideoKYCCall_Nav,
-    ];
+    const SUPPORT_SCREENS = [HelpCenter_Nav, FAQScreen_Nav, ChatbotScreen_Nav];
 
     let targetRoute: string | null = null;
     let allowedScreens: string[] = [];
 
-    if (onboardingStatus === 'VIDEO_KYC_IN_PROGRESS') {
+    if (isOnboardingCompleted(user)) {
+      const ONBOARDING_ONLY_SCREENS = [
+        PersonalDetails_Nav,
+        AddressDetails_Nav,
+        Onboarding_Nav,
+        DocumentScreen_Nav,
+        DocumentUploadScreen_Nav,
+        SmartSelfieScreen_Nav,
+        VerificationSuccessScreen_Nav,
+        VideoKYCWaiting_Nav,
+        VideoKYCCall_Nav,
+        DrivingTestIntro_Nav,
+        DeviceCompatibilityCheck_Nav,
+        LiveDrivingTest_Nav,
+        DrivingTestCompletion_Nav,
+      ];
+      let attempts = 0;
+      const maxAttempts = 5;
+      const tryDashboardRedirect = () => {
+        attempts++;
+        if (!navigationRef.isReady()) {
+          if (attempts < maxAttempts) setTimeout(tryDashboardRedirect, 300);
+          return;
+        }
+        const currentRoute = navigationRef.getCurrentRoute()?.name;
+        if (currentRoute && ONBOARDING_ONLY_SCREENS.includes(currentRoute)) {
+          console.log(`[RootNavigation] 🔄 Active User Redirect (${onboardingStatus}): ${currentRoute} → ${Dashboard_Nav}`);
+          navigationRef.dispatch(StackActions.replace(Dashboard_Nav));
+        }
+      };
+      const timer = setTimeout(tryDashboardRedirect, 400);
+      return () => clearTimeout(timer);
+    }
+
+    if (onboardingStatus === 'DOCS_SUBMITTED') {
+      targetRoute = DocumentScreen_Nav;
+      allowedScreens = [DocumentScreen_Nav, ...SUPPORT_SCREENS];
+    } else if (onboardingStatus === 'DOCS_REJECTED') {
+      targetRoute = DocumentScreen_Nav;
+      allowedScreens = [
+        DocumentScreen_Nav,
+        DocumentUploadScreen_Nav,
+        SmartSelfieScreen_Nav,
+        ...SUPPORT_SCREENS,
+      ];
+    } else if (onboardingStatus === 'DOCUMENTS_APPROVED' || onboardingStatus === 'DOCUMENTS_VERIFIED') {
+      targetRoute = VerificationSuccessScreen_Nav;
+      allowedScreens = [
+        VerificationSuccessScreen_Nav,
+        VideoKYCWaiting_Nav,
+        VideoKYCCall_Nav,
+        ...SUPPORT_SCREENS,
+      ];
+    } else if (onboardingStatus === 'VIDEO_KYC_IN_PROGRESS') {
       targetRoute = VideoKYCCall_Nav;
       allowedScreens = [VideoKYCCall_Nav];
-    } else if (onboardingStatus === 'VIDEO_KYC_WAITING' || onboardingStatus === 'VIDEO_KYC_REQUESTED') {
+    } else if (
+      onboardingStatus === 'VIDEO_KYC_WAITING' ||
+      onboardingStatus === 'VIDEO_KYC_REQUESTED' ||
+      onboardingStatus === 'VIDEO_KYC_RETRYING' ||
+      onboardingStatus === 'VIDEO_KYC_PENDING_SCHEDULING' ||
+      onboardingStatus === 'VIDEO_KYC_SCHEDULED'
+    ) {
       targetRoute = VideoKYCWaiting_Nav;
-      allowedScreens = [VideoKYCWaiting_Nav];
+      allowedScreens = [VideoKYCWaiting_Nav, VideoKYCCall_Nav, ...SUPPORT_SCREENS];
     } else if (onboardingStatus === 'DRIVING_TEST_IN_PROGRESS') {
-      targetRoute = LiveDrivingTest_Nav;
-      allowedScreens = [LiveDrivingTest_Nav, DrivingTestCompletion_Nav];
+      targetRoute = hasPendingDrivingTestCompletion
+        ? DrivingTestCompletion_Nav
+        : LiveDrivingTest_Nav;
+      allowedScreens = [LiveDrivingTest_Nav, DrivingTestCompletion_Nav, DrivingTestResult_Nav];
     } else if (
       onboardingStatus === 'DRIVING_TEST_SUBMITTED' ||
-      onboardingStatus === 'DRIVING_TEST_PENDING_APPROVAL' ||
-      onboardingStatus === 'DRIVING_TEST_RETEST_REQUIRED'
+      onboardingStatus === 'DRIVING_TEST_PENDING_APPROVAL'
     ) {
       targetRoute = OnboardingFinalStatus_Nav;
-      allowedScreens = [OnboardingFinalStatus_Nav, DrivingTestResult_Nav];
+      allowedScreens = [OnboardingFinalStatus_Nav, DrivingTestResult_Nav, ...SUPPORT_SCREENS];
+    } else if (onboardingStatus === 'DRIVING_TEST_RETEST_REQUIRED') {
+      targetRoute = OnboardingFinalStatus_Nav;
+      allowedScreens = [
+        OnboardingFinalStatus_Nav,
+        DrivingTestResult_Nav,
+        DeviceCompatibilityCheck_Nav,
+        LiveDrivingTest_Nav,
+        DrivingTestCompletion_Nav,
+        ...SUPPORT_SCREENS,
+      ];
     } else if (
       onboardingStatus === 'KYC_VERIFIED' ||
       onboardingStatus === 'DRIVING_TEST_INTRO' ||
       onboardingStatus === 'DRIVING_TEST_ELIGIBLE'
     ) {
       targetRoute = DrivingTestIntro_Nav;
-      allowedScreens = DRIVING_TEST_ACTIVE_SCREENS;
+      allowedScreens = [...DRIVING_TEST_ACTIVE_SCREENS, ...SUPPORT_SCREENS];
     }
 
     if (!targetRoute) return;
@@ -449,7 +518,7 @@ const RootNavigation = () => {
 
     const timer = setTimeout(tryRecoveryRedirect, 400);
     return () => clearTimeout(timer);
-  }, [isBootstrapping, isAuthenticated, onboardingStatus, currentRide]);
+  }, [isBootstrapping, isAuthenticated, onboardingStatus, user, currentRide, hasPendingDrivingTestCompletion]);
 
   // 5. Floating Overlay Sync
   useEffect(() => {
@@ -492,27 +561,15 @@ const RootNavigation = () => {
 
   /* ================= NAVIGATION LOGIC ================= */
 
-  if (isBootstrapping) {
-    if (__DEV__) { console.log('[RootNav] Waiting for bootstrap (Auth + Profile + ActiveTrip)...'); }
-    return <AnimationWithImperativeApi />;
-  }
-
-  // Determine initial route based on authentication and onboarding progress
+  // Determine initial route based on authentication, active trip, onboarding progress, and last saved screen
   let initialRoute = Auth_Nav;
-  if (isAuthenticated) {
-    const hasIdentity = !!(user?.first_name?.trim() && user?.last_name?.trim());
-    const hasAddress = !!(user?.address?.street?.trim() && user?.address?.city?.trim());
+  let restoredStackToApply: RestoredRouteItem[] | null = null;
 
-    const isActiveUser =
-      onboardingStatus === 'DOCUMENTS_APPROVED' ||
-      onboardingStatus === 'DOCUMENTS_VERIFIED' ||
-      onboardingStatus === 'SUBSCRIPTION_ACTIVE' ||
-      onboardingStatus === 'ACTIVE';
+  if (isAuthenticated) {
+    const isActiveUser = isOnboardingCompleted(user);
 
     if (__DEV__) {
       console.log('[RootNav] onboarding_status:', onboardingStatus, '| isActive:', isActiveUser);
-      console.log('[RootNav] Identity check:', { first: !!user?.first_name, last: !!user?.last_name, hasIdentity });
-      console.log('[RootNav] Address check:', { street: !!user?.address?.street, city: !!user?.address?.city, hasAddress });
     }
 
     // 🛡️ 0. ACCOUNT STATUS GUARD (HIGHEST PRIORITY)
@@ -557,56 +614,58 @@ const RootNavigation = () => {
       }
     }
 
-    // 🛡️ 2. STANDARD ONBOARDING & DASHBOARD FLOW
+    // 🛡️ 2. STANDARD ONBOARDING, LAST-SCREEN RESTORE & DASHBOARD FLOW
     // Only proceed if Trip Recovery didn't already set a destination
     if (initialRoute === Auth_Nav) {
-      if (isActiveUser) {
-        initialRoute = Dashboard_Nav;
-      } else if (onboardingStatus === 'PHONE_VERIFIED' || !onboardingStatus) {
-        initialRoute = PersonalDetails_Nav;
-      } else if (onboardingStatus === 'PROFILE_COMPLETED') {
-        initialRoute = AddressDetails_Nav;
-      } else if (onboardingStatus === 'ADDRESS_COMPLETED') {
-        initialRoute = Onboarding_Nav;
-      } else if (
-        onboardingStatus === 'DOCS_SUBMITTED' ||
-        onboardingStatus === 'DOCS_UPLOADING' ||
-        onboardingStatus === 'DOCS_REJECTED'
-      ) {
-        initialRoute = DocumentScreen_Nav;
-      } else if (
-        onboardingStatus === 'VIDEO_KYC_WAITING' ||
-        onboardingStatus === 'VIDEO_KYC_REQUESTED'
-      ) {
-        initialRoute = VideoKYCWaiting_Nav;
-      } else if (onboardingStatus === 'VIDEO_KYC_IN_PROGRESS') {
-        initialRoute = VideoKYCCall_Nav;
-      } else if (
-        onboardingStatus === 'KYC_VERIFIED' ||
-        onboardingStatus === 'DRIVING_TEST_INTRO' ||
-        onboardingStatus === 'DRIVING_TEST_ELIGIBLE'
-      ) {
-        initialRoute = DrivingTestIntro_Nav;
-      } else if (onboardingStatus === 'DRIVING_TEST_IN_PROGRESS') {
-        initialRoute = LiveDrivingTest_Nav;
-      } else if (
-        onboardingStatus === 'DRIVING_TEST_SUBMITTED' ||
-        onboardingStatus === 'DRIVING_TEST_PENDING_APPROVAL' ||
-        onboardingStatus === 'DRIVING_TEST_RETEST_REQUIRED'
-      ) {
-        initialRoute = OnboardingFinalStatus_Nav;
-      } else if (!hasIdentity) {
-        initialRoute = PersonalDetails_Nav;
-      } else if (!hasAddress) {
-        initialRoute = AddressDetails_Nav;
-      } else {
-        initialRoute = Dashboard_Nav;
+      const routes = getRestoredRoutes(user, savedRoute, {
+        hasPendingDrivingTestCompletion,
+      });
+      // Mount safely on base screen first so child screens never render without route.params before stack reset
+      initialRoute = routes[0]?.name || Dashboard_Nav;
+      if (routes.length > 1 || routes[0]?.params) {
+        restoredStackToApply = routes;
       }
     }
 
     if (__DEV__) { 
-      console.log('[RootNav] Bootstrap Complete | route:', initialRoute); 
+      console.log('[RootNav] Bootstrap Complete | route:', initialRoute, '| stackDepth:', restoredStackToApply?.length || 1);
     }
+  }
+
+  // Hydrate full back-stack or route params when reopening onto a nested sub-screen (e.g. RechargePlanScreen, DeviceCompatibilityCheckScreen, DocumentUploadScreen)
+  useEffect(() => {
+    if (!isAuthenticated) {
+      hasRestoredStackRef.current = false;
+      return;
+    }
+    if (isBootstrapping || !restoredStackToApply || hasRestoredStackRef.current) {
+      return;
+    }
+
+    let attempts = 0;
+    const maxAttempts = 8;
+    const applyStack = () => {
+      attempts++;
+      if (!navigationRef.isReady()) {
+        if (attempts < maxAttempts) {
+          setTimeout(applyStack, 150);
+        }
+        return;
+      }
+      hasRestoredStackRef.current = true;
+      navigationRef.reset({
+        index: restoredStackToApply!.length - 1,
+        routes: restoredStackToApply as any,
+      });
+    };
+
+    const timer = setTimeout(applyStack, 0);
+    return () => clearTimeout(timer);
+  }, [isBootstrapping, isAuthenticated, restoredStackToApply]);
+
+  if (isBootstrapping) {
+    if (__DEV__) { console.log('[RootNav] Waiting for bootstrap (Auth + Profile + ActiveTrip)...'); }
+    return <AnimationWithImperativeApi />;
   }
 
   return (
@@ -668,8 +727,8 @@ const RootNavigation = () => {
           <Stack.Screen name={EmergencySupport_Nav} component={EmergencySupportScreen} />
           <Stack.Screen name={LegalAgreements_Nav} component={LegalAgreementsScreen} />
           <Stack.Screen name="RechargePlanScreen" component={RechargePlanScreen} />
-
-          <Stack.Screen name="SubscriptionSuccessScreen" component={SubscriptionSuccessScreen} options={{ gestureEnabled: false }} />
+          <Stack.Screen name="RideWalletScreen" component={RideWalletScreen} />
+          <Stack.Screen name="RechargeSuccessScreen" component={RechargeSuccessScreen} options={{ gestureEnabled: false }} />
           <Stack.Screen name="WalletScreen" component={WalletScreen} />
           <Stack.Screen name="AddMoneyScreen" component={AddMoneyScreen} />
           <Stack.Screen name="TransactionHistoryScreen" component={TransactionHistoryScreen} />
@@ -678,9 +737,6 @@ const RootNavigation = () => {
           <Stack.Screen name="WalletSuccessScreen" component={WalletSuccessScreen} options={{ gestureEnabled: false }} />
           <Stack.Screen name="PaymentFailedScreen" component={PaymentFailedScreen} options={{ gestureEnabled: false }} />
           <Stack.Screen name={ReferEarn_Nav} component={ReferEarnScreen} />
-          <Stack.Screen name={SubscriptionHistory_Nav} component={SubscriptionHistoryScreen} />
-          <Stack.Screen name={SubscriptionDetail_Nav} component={SubscriptionDetailScreen} />
-          <Stack.Screen name="SubscriptionRequiredScreen" component={SubscriptionRequiredScreen} />
 
           {/* -------- TRIP FLOW -------- */}
           <Stack.Screen name={PickupMapScreen_Nav} component={PickupMapScreen} />

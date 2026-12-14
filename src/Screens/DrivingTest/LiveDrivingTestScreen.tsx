@@ -40,6 +40,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import { RootState } from '../../redux/store';
 import { setUser } from '../../redux/userSlice';
 import { storage } from '../../service/utils/storage';
+import { PENDING_DRIVING_TEST_COMPLETION_KEY } from '../../utils/onboardingNavigation';
 import {
   useStartDrivingTestSessionMutation,
   useSendDrivingTelemetryBatchMutation,
@@ -427,6 +428,8 @@ const LiveDrivingTestScreen = ({ navigation, route }: any) => {
   useEffect(() => {
     let currentSessionId = '';
 
+    DrivingTelemetryService.setRouteCheckpoints(MOCK_CHECKPOINTS);
+
     // Initialize or rehydrate remote session on backend
     const initRemoteSession = async () => {
       if (!driverId) return;
@@ -443,6 +446,12 @@ const LiveDrivingTestScreen = ({ navigation, route }: any) => {
             sessionStartMsRef.current = cachedSession.startTime;
             const resumedElapsed = Math.max(0, Math.floor((Date.now() - cachedSession.startTime) / 1000));
             setElapsedSeconds(resumedElapsed);
+          }
+          if (typeof cachedSession.activeCheckpointIndex === 'number' && cachedSession.activeCheckpointIndex > 0) {
+            const restoredIdx = Math.min(cachedSession.activeCheckpointIndex, MOCK_CHECKPOINTS.length - 1);
+            DrivingTelemetryService.restoreCheckpointProgress(restoredIdx, cachedSession.events);
+            setActiveCheckpointIndex(restoredIdx);
+            setActiveCheckpoint(MOCK_CHECKPOINTS[restoredIdx]);
           }
           dispatch(setUser({ onboarding_status: 'DRIVING_TEST_IN_PROGRESS' }));
           return;
@@ -480,6 +489,7 @@ const LiveDrivingTestScreen = ({ navigation, route }: any) => {
             driverId,
             routeId: res.session?.route_id || 'f208aa3e-184f-482f-aace-e96f29a312a1',
             startTime: nowMs,
+            activeCheckpointIndex: 0,
           });
           dispatch(setUser({ onboarding_status: 'DRIVING_TEST_IN_PROGRESS' }));
         }
@@ -489,7 +499,6 @@ const LiveDrivingTestScreen = ({ navigation, route }: any) => {
     };
     initRemoteSession();
 
-    DrivingTelemetryService.setRouteCheckpoints(MOCK_CHECKPOINTS);
     DrivingTelemetryService.startTracking();
 
     // Telemetry streaming interval: sends batch to backend every 5 seconds
@@ -524,7 +533,19 @@ const LiveDrivingTestScreen = ({ navigation, route }: any) => {
 
     // Listen to Checkpoint Reached events
     const removeCheckpointListener = DrivingTelemetryService.onCheckpointReached((cp, nextIndex) => {
-      setActiveCheckpointIndex(nextIndex + 1);
+      const upcomingIndex = nextIndex + 1;
+      setActiveCheckpointIndex(upcomingIndex);
+
+      // Persist checkpoint progress for close/reopen recovery
+      storage.get('ACTIVE_DRIVING_TEST_SESSION').then((saved) => {
+        if (saved?.sessionId) {
+          storage.set('ACTIVE_DRIVING_TEST_SESSION', {
+            ...saved,
+            activeCheckpointIndex: Math.min(upcomingIndex, MOCK_CHECKPOINTS.length - 1),
+            events: DrivingTelemetryService.getEventLogs(),
+          });
+        }
+      });
 
       // Record Checkpoint on backend
       const activeId = sessionIdRef.current || currentSessionId;
@@ -678,8 +699,7 @@ const LiveDrivingTestScreen = ({ navigation, route }: any) => {
       Math.floor((Date.now() - sessionStartMsRef.current) / 1000)
     );
 
-    await storage.remove('ACTIVE_DRIVING_TEST_SESSION');
-    navigation.replace(DrivingTestCompletion_Nav, {
+    const completionParams = {
       sessionId: activeId,
       driverId,
       elapsedSeconds: actualElapsedSeconds,
@@ -690,7 +710,11 @@ const LiveDrivingTestScreen = ({ navigation, route }: any) => {
       frontVideoPath,
       frontFileSizeBytes,
       recordingDurationMs: recordingDurationMs || actualElapsedSeconds * 1000,
-    });
+    };
+
+    await storage.set(PENDING_DRIVING_TEST_COMPLETION_KEY, completionParams);
+    await storage.remove('ACTIVE_DRIVING_TEST_SESSION');
+    navigation.replace(DrivingTestCompletion_Nav, completionParams);
   };
 
   const handleCompleteTestRef = useRef(handleCompleteTest);
@@ -825,7 +849,8 @@ const LiveDrivingTestScreen = ({ navigation, route }: any) => {
         </View>
       </View>
 
-      {/* 🛠️ DEV / QA AUTO-SIMULATION OVERLAY (TEMPORARY DEV TOOLBAR) */}
+      {/* 🛠️ DEV / QA AUTO-SIMULATION OVERLAY (DEV BUILDS ONLY) */}
+      {__DEV__ && (
       <View style={styles.devSimOverlayContainer} pointerEvents="box-none">
         {!isSimOverlayExpanded ? (
           <TouchableOpacity
@@ -929,6 +954,7 @@ const LiveDrivingTestScreen = ({ navigation, route }: any) => {
           </View>
         )}
       </View>
+      )}
 
       {/* FLOATING DRAGGABLE FRONT CAMERA (CABIN VIEW) PiP */}
       <GestureDetector gesture={pipPanGesture}>

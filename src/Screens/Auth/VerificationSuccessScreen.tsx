@@ -6,7 +6,8 @@ import Ionicons from 'react-native-vector-icons/Ionicons';
 import { useTranslation } from 'react-i18next';
 import { useAppTheme } from '../../context/ThemeContext';
 import { useNavigation } from '@react-navigation/native';
-import { Dashboard_Nav, HelpCenter_Nav, DrivingTestIntro_Nav } from '../../Navigations/navigations';
+import { HelpCenter_Nav, DrivingTestIntro_Nav, VideoKYCWaiting_Nav } from '../../Navigations/navigations';
+import { isKycVerifiedUser } from '../../utils/onboardingNavigation';
 import Animated, { FadeInDown, FadeIn } from 'react-native-reanimated';
 import { useSelector } from 'react-redux';
 import { RootState } from '../../redux/store';
@@ -22,10 +23,11 @@ const VerificationSuccessScreen = () => {
   const { rs, rvs, rms, cs, selectByDevice, isSmallDevice, isMediumDevice, isLargeDevice, isTablet } = useResponsive();
 
   const user = useSelector((state: RootState) => state.userSlice.user);
+  const isKycDone = isKycVerifiedUser(user);
 
   const docsList = Array.isArray(user?.documents_data) && user.documents_data.length > 0 
     ? user.documents_data.filter((doc: any) => {
-        const status = doc.status || doc.license_status || doc.licenseStatus || '';
+        const status = (doc.status || doc.license_status || doc.licenseStatus || '').toLowerCase();
         return status === 'verified' || status === 'approved' || status === 'uploaded' || status === 'pending';
       })
     : [
@@ -53,11 +55,17 @@ const VerificationSuccessScreen = () => {
       <View style={{ flex: 1, width: '100%', maxWidth: isTablet ? 480 : undefined, alignSelf: 'center' }}>
       {/* HEADER */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.headerBtn} onPress={() => navigation.goBack()}>
-          <Ionicons name="chevron-back" size={selectByDevice({ small: 24, medium: 28, large: 30 })} color={theme.colors.text} />
-        </TouchableOpacity>
+        {navigation.canGoBack() ? (
+          <TouchableOpacity style={styles.headerBtn} onPress={() => navigation.goBack()}>
+            <Ionicons name="chevron-back" size={selectByDevice({ small: 24, medium: 28, large: 30 })} color={theme.colors.text} />
+          </TouchableOpacity>
+        ) : (
+          <View style={styles.headerBtn} />
+        )}
         <Text maxFontSizeMultiplier={1.25} style={[fonts.bold, styles.headerTitle, { fontSize: selectByDevice({ small: rms(16), medium: rms(18), large: rms(20) }), color: theme.colors.text }]}>
-          {t('verification_successful', 'Verification Successful')}
+          {isKycDone
+            ? t('video_kyc_verified_title', 'Video KYC Verified')
+            : t('verification_successful', 'Documents Verified')}
         </Text>
         <TouchableOpacity style={[styles.headerBtn, styles.supportBtn]} onPress={() => navigation.navigate(HelpCenter_Nav)}>
           <Ionicons name="headset-outline" size={selectByDevice({ small: 18, medium: 20, large: 22 })} color={theme.colors.text} />
@@ -77,9 +85,9 @@ const VerificationSuccessScreen = () => {
             {t('congratulations', 'Congratulations!')}
           </Text>
           <Text maxFontSizeMultiplier={1.25} style={[styles.congratsSubtext, { fontSize: selectByDevice({ small: rms(12), medium: rms(13.5), large: rms(14.5) }), color: isDark ? '#9CA3AF' : '#4B5563' }]}>
-            {t('verified_desc_1', 'Your documents have been verified successfully.')}
-            {'\n'}
-            {t('verified_desc_2', 'You are now ready to start accepting rides.')}
+            {isKycDone
+              ? t('kyc_verified_next_test', 'Your identity and documents have been verified successfully.\nComplete the practical driving test next.')
+              : t('docs_verified_next_kyc', 'Your documents have been verified successfully.\nComplete Video KYC verification to unlock the driving test.')}
           </Text>
         </Animated.View>
 
@@ -102,7 +110,7 @@ const VerificationSuccessScreen = () => {
           {docsList.map((doc: any, index: number) => {
             const { title, icon } = getDocDetails(doc.document_type || doc.documentType, t);
             const isLast = index === docsList.length - 1;
-            const status = doc.status || doc.license_status || doc.licenseStatus || 'verified';
+            const status = (doc.status || doc.license_status || doc.licenseStatus || 'verified').toLowerCase();
             const isVerified = status === 'verified' || status === 'approved';
             
             return (
@@ -124,14 +132,18 @@ const VerificationSuccessScreen = () => {
           })}
         </Animated.View>
 
-        {/* ALL SET BANNER */}
+        {/* NEXT STEP BANNER */}
         <Animated.View entering={FadeInDown.duration(800).delay(200)} style={[styles.allSetCard, { padding: selectByDevice({ small: 10, medium: 14, large: 16 }), marginBottom: selectByDevice({ small: 10, medium: 14, large: 18 }), backgroundColor: isDark ? '#064E3B' : '#F0FDF4' }]}>
           <View style={styles.allSetTextCol}>
             <Text maxFontSizeMultiplier={1.25} style={[fonts.bold, styles.allSetTitle, { fontSize: selectByDevice({ small: rms(14), medium: rms(16), large: rms(17) }), color: isDark ? '#D1FAE5' : '#065F46' }]}>
-              {t('you_are_all_set', 'You are all set!')}
+              {isKycDone
+                ? t('video_kyc_complete_title', 'Video KYC Verified!')
+                : t('docs_approved_next_title', 'Documents Approved!')}
             </Text>
             <Text maxFontSizeMultiplier={1.25} style={[styles.allSetSub, { fontSize: selectByDevice({ small: rms(11), medium: rms(12), large: rms(13) }), color: isDark ? '#A7F3D0' : '#047857' }]}>
-              {t('all_set_desc', 'You can now go online and start receiving ride requests.')}
+              {isKycDone
+                ? t('next_step_driving_test_desc', 'Next step: Complete your Guided Driving Test to activate your driver account.')
+                : t('next_step_video_kyc_desc', 'Next step: Complete a quick live Video KYC verification with our officer.')}
             </Text>
           </View>
           <Image source={isDark ? require('../../assets/images/dashboraddarkcar.png') : require('../../assets/images/dashboradcar.png')} style={[styles.allSetImage, { width: selectByDevice({ small: 80, medium: 90, large: 100 }), height: selectByDevice({ small: 50, medium: 60, large: 70 }) }]} resizeMode="contain" />
@@ -185,21 +197,45 @@ const VerificationSuccessScreen = () => {
       {/* BOTTOM ACTION */}
       <View style={[styles.bottomSection, { paddingHorizontal: selectByDevice({ small: 14, medium: 16, large: 20 }), paddingTop: selectByDevice({ small: 8, medium: 12, large: 14 }), paddingBottom: selectByDevice({ small: 14, medium: 20, large: 28 }), backgroundColor: theme.colors.background }]}>
         <TouchableOpacity 
-          style={[styles.actionBtn, { height: selectByDevice({ small: cs(48, 0.9, 1.1), medium: cs(52, 0.9, 1.1), large: cs(56, 0.9, 1.1) }) }]} 
+          style={[
+            styles.actionBtn,
+            {
+              height: selectByDevice({ small: cs(48, 0.9, 1.1), medium: cs(52, 0.9, 1.1), large: cs(56, 0.9, 1.1) }),
+              backgroundColor: isKycDone ? '#10B981' : '#2563EB',
+            },
+          ]}
           activeOpacity={0.8}
-          onPress={() => navigation.reset({
-            index: 0,
-            routes: [{ name: DrivingTestIntro_Nav }],
-          })}
+          onPress={() => {
+            if (isKycDone) {
+              navigation.reset({
+                index: 0,
+                routes: [{ name: DrivingTestIntro_Nav }],
+              });
+            } else {
+              navigation.reset({
+                index: 0,
+                routes: [{ name: VideoKYCWaiting_Nav }],
+              });
+            }
+          }}
         >
-          <Ionicons name="car-sport" size={selectByDevice({ small: 20, medium: 22, large: 24 })} color="#FFF" style={{ position: 'absolute', left: 20 }} />
+          <Ionicons
+            name={isKycDone ? 'car-sport' : 'videocam'}
+            size={selectByDevice({ small: 20, medium: 22, large: 24 })}
+            color="#FFF"
+            style={{ position: 'absolute', left: 20 }}
+          />
           <Text maxFontSizeMultiplier={1.25} style={[fonts.bold, styles.actionBtnText, { fontSize: selectByDevice({ small: rms(14), medium: rms(16), large: rms(17) }) }]}>
-            {t('start_driving_test', 'Start Guided Driving Test')}
+            {isKycDone
+              ? t('start_driving_test', 'Start Guided Driving Test')
+              : t('start_video_kyc', 'Start Video KYC Verification')}
           </Text>
           <Ionicons name="arrow-forward" size={selectByDevice({ small: 20, medium: 22, large: 24 })} color="#FFF" style={{ position: 'absolute', right: 20 }} />
         </TouchableOpacity>
         <Text maxFontSizeMultiplier={1.25} style={[styles.bottomTagline, { fontSize: selectByDevice({ small: rms(11.5), medium: rms(12.5), large: rms(13.5) }), color: isDark ? '#9CA3AF' : '#6B7280' }]}>
-          {t('driving_test_unlock_note', 'Stage 5 unlocked: 15–20 min practical assessment')}
+          {isKycDone
+            ? t('driving_test_unlock_note', 'Stage 5 unlocked: 15–20 min practical assessment')
+            : t('video_kyc_unlock_note', 'Next Step: Complete live Video KYC verification')}
         </Text>
       </View>
       </View>

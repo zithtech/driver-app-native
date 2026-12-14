@@ -71,7 +71,8 @@ import socketService from '../../service/socketService';
 import { AGORA_APP_ID } from '../../constant/config';
 import { useLazyGetVideoKycStatusQuery } from '../../service/driverApi';
 import { requestVideoKycPermissions, goToSettings } from '../../utils/permissionUtils';
-import { VerificationSuccessScreen_Nav, DocumentScreen_Nav, VideoKYCWaiting_Nav } from '../../Navigations/navigations';
+import { VerificationSuccessScreen_Nav, DocumentScreen_Nav, VideoKYCWaiting_Nav, DrivingTestIntro_Nav } from '../../Navigations/navigations';
+import { updateOnboardingGate } from '../../utils/onboardingNavigation';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -189,27 +190,31 @@ const VideoKYCCallScreen = ({ navigation, route }: any) => {
           setIsRestoringSession(false);
         } else if (data?.status === 'COMPLETED' || data?.status === 'APPROVED') {
           console.log('✅ [VideoKYCCall] Session already approved on server');
-          dispatch(setUser({ onboarding_status: 'DOCUMENTS_VERIFIED', kyc_status: 'verified' }));
-          navigation.replace(VerificationSuccessScreen_Nav);
+          dispatch(setUser({ onboarding_status: 'KYC_VERIFIED', kyc_status: 'verified' }));
+          navigation.replace(DrivingTestIntro_Nav);
         } else if (data?.status === 'REJECTED') {
           console.log('❌ [VideoKYCCall] Session was rejected on server');
           dispatch(setUser({ onboarding_status: 'DOCS_REJECTED', kyc_status: 'rejected' }));
           showToast({ message: data.remarks || 'Video KYC was rejected.', type: 'error' });
           navigation.replace(DocumentScreen_Nav);
-        } else if (data?.status === 'QUEUED') {
+        } else if (data?.status === 'QUEUED' || data?.status === 'WAITING' || data?.status === 'RETRYING') {
           console.log('⏳ [VideoKYCCall] Session still queued, returning to waiting room');
           dispatch(setUser({ onboarding_status: 'VIDEO_KYC_WAITING' }));
           navigation.replace(VideoKYCWaiting_Nav);
+        } else if (data?.status === 'SCHEDULED' || data?.status === 'PENDING_SCHEDULING') {
+          dispatch(setUser({ onboarding_status: data.status === 'SCHEDULED' ? 'VIDEO_KYC_SCHEDULED' : 'VIDEO_KYC_PENDING_SCHEDULING' }));
+          navigation.replace(VideoKYCWaiting_Nav);
         } else {
-          console.log('⚠️ [VideoKYCCall] No active in-progress call found, returning to documents');
-          dispatch(setUser({ onboarding_status: 'DOCS_SUBMITTED' }));
-          navigation.replace(DocumentScreen_Nav);
+          console.log('⚠️ [VideoKYCCall] No active in-progress call found, returning to verification screen');
+          dispatch(setUser({ onboarding_status: 'DOCUMENTS_VERIFIED' }));
+          navigation.replace(VerificationSuccessScreen_Nav);
         }
       } catch (err: any) {
         console.error('Failed to restore active Video KYC session:', err);
         if (isMounted) {
           showToast({ message: 'Could not restore Video KYC session.', type: 'error' });
-          navigation.replace(DocumentScreen_Nav);
+          dispatch(setUser({ onboarding_status: 'DOCUMENTS_VERIFIED' }));
+          navigation.replace(VerificationSuccessScreen_Nav);
         }
       }
     };
@@ -235,7 +240,18 @@ const VideoKYCCallScreen = ({ navigation, route }: any) => {
             'Video KYC - Preview Mode',
             'The Agora video engine is not linked in this installed APK build. To enable live audio/video streaming, rebuild the app with "npx react-native run-android" (or npm run apk).\n\nWould you like to enter Preview Mode to test the verification call UI & socket events?',
             [
-              { text: 'Go Back', style: 'cancel', onPress: () => navigation.goBack() },
+              {
+                text: 'Go Back',
+                style: 'cancel',
+                onPress: () => {
+                  dispatch(setUser({ onboarding_status: 'DOCUMENTS_VERIFIED' }));
+                  if (navigation.canGoBack()) {
+                    navigation.goBack();
+                  } else {
+                    navigation.replace(VerificationSuccessScreen_Nav);
+                  }
+                },
+              },
               {
                 text: 'Continue (Preview Mode)',
                 onPress: () => {
@@ -256,7 +272,12 @@ const VideoKYCCallScreen = ({ navigation, route }: any) => {
 
         if (!AGORA_APP_ID) {
           Alert.alert('Configuration Error', 'Agora App ID is missing.');
-          navigation.goBack();
+          dispatch(setUser({ onboarding_status: 'DOCUMENTS_VERIFIED' }));
+          if (navigation.canGoBack()) {
+            navigation.goBack();
+          } else {
+            navigation.replace(VerificationSuccessScreen_Nav);
+          }
           return;
         }
 
@@ -338,7 +359,18 @@ const VideoKYCCallScreen = ({ navigation, route }: any) => {
           'Video KYC - Preview Mode',
           'The Agora native video module is not available in this APK build. Would you like to enter Preview Mode to test the verification call UI & socket events?\n\nTo enable live streaming, install the updated APK build.',
           [
-            { text: 'Go Back', style: 'cancel', onPress: () => navigation.goBack() },
+            {
+              text: 'Go Back',
+              style: 'cancel',
+              onPress: () => {
+                dispatch(setUser({ onboarding_status: 'DOCUMENTS_VERIFIED' }));
+                if (navigation.canGoBack()) {
+                  navigation.goBack();
+                } else {
+                  navigation.replace(VerificationSuccessScreen_Nav);
+                }
+              },
+            },
             {
               text: 'Continue (Preview Mode)',
               onPress: () => {
@@ -409,10 +441,18 @@ const VideoKYCCallScreen = ({ navigation, route }: any) => {
       if (data.status === 'APPROVED') {
         triggerHaptic(HapticFeedbackTypes.notificationSuccess);
         setVerdictModal({ status: 'APPROVED', remarks: data.remarks });
-        dispatch(setUser({ onboarding_status: 'DOCUMENTS_VERIFIED' }));
+
+        // Persist KYC completion to local gate
+        if (user?.driverId) {
+          updateOnboardingGate(user.driverId, { kycVerified: true });
+        }
 
         setTimeout(() => {
-          navigation.replace(VerificationSuccessScreen_Nav);
+          dispatch(setUser({ onboarding_status: 'KYC_VERIFIED', kyc_status: 'verified' }));
+          navigation.reset({
+            index: 0,
+            routes: [{ name: DrivingTestIntro_Nav }],
+          });
         }, 3000);
       } else {
         triggerHaptic(HapticFeedbackTypes.notificationError);
@@ -430,8 +470,8 @@ const VideoKYCCallScreen = ({ navigation, route }: any) => {
           message: data?.message || t('video_kyc_call_ended', 'Officer ended the verification call.'),
           type: 'info',
         });
-        dispatch(setUser({ onboarding_status: 'DOCS_SUBMITTED' }));
-        navigation.replace(DocumentScreen_Nav);
+        dispatch(setUser({ onboarding_status: 'DOCUMENTS_VERIFIED' }));
+        navigation.replace(VerificationSuccessScreen_Nav);
         return;
       }
       setCallStatus('reconnecting');
@@ -489,8 +529,8 @@ const VideoKYCCallScreen = ({ navigation, route }: any) => {
           onPress: () => {
             const sid = activeSession?.sessionId || paramSessionId;
             if (sid) socketService.emitKycDriverLeft(sid);
-            dispatch(setUser({ onboarding_status: 'DOCS_SUBMITTED' }));
-            navigation.replace(DocumentScreen_Nav);
+            dispatch(setUser({ onboarding_status: 'DOCUMENTS_VERIFIED' }));
+            navigation.replace(VerificationSuccessScreen_Nav);
           },
         },
       ]

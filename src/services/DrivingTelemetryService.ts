@@ -79,6 +79,30 @@ class DrivingTelemetryService {
     }
   }
 
+  /**
+   * Restores checkpoint progress after cold-start / app reopen during an active test
+   */
+  restoreCheckpointProgress(activeIndex: number, savedEvents?: DrivingEvent[]) {
+    if (!Array.isArray(this.currentCheckpoints) || this.currentCheckpoints.length === 0) {
+      return;
+    }
+    const clampedIndex = Math.max(0, Math.min(activeIndex, this.currentCheckpoints.length - 1));
+    this.activeCheckpointIndex = clampedIndex;
+    this.currentCheckpoints = this.currentCheckpoints.map((cp, idx) => ({
+      ...cp,
+      reached: idx < clampedIndex,
+    }));
+    if (Array.isArray(savedEvents) && savedEvents.length > 0) {
+      this.eventLogs = [...savedEvents];
+    }
+    const currentCp = this.currentCheckpoints[clampedIndex];
+    if (currentCp) {
+      this.simTargetCpIndex = clampedIndex;
+      this.simCurrentLat = currentCp.latitude;
+      this.simCurrentLng = currentCp.longitude;
+    }
+  }
+
   getCurrentCheckpoint(): RouteCheckpoint | null {
     if (this.activeCheckpointIndex < this.currentCheckpoints.length) {
       return this.currentCheckpoints[this.activeCheckpointIndex];

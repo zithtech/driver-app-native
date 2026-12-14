@@ -39,11 +39,19 @@ export default function QuickActions() {
     },
     {
       id: 'recharge',
-      title: t('dashboard.recharge_plan'),
-      icon: 'card-outline',
-      color: '#06B6D4', // Cyan
-      bgColor: '#ECFEFF',
+      title: t('dashboard.recharge_wallet', 'Recharge 10x'),
+      icon: 'flash-outline',
+      color: '#16A34A',
+      bgColor: '#ECFDF5',
       onPress: () => navigation.navigate('RechargePlanScreen'),
+    },
+    {
+      id: 'ride_wallet',
+      title: t('dashboard.ride_wallet', 'Ride Wallet'),
+      icon: 'shield-checkmark-outline',
+      color: '#0D9488',
+      bgColor: '#F0FDFA',
+      onPress: () => navigation.navigate('RideWalletScreen'),
     },
     {
       id: 'wallet',

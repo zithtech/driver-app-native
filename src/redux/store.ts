@@ -17,7 +17,6 @@ import { setupListeners } from '@reduxjs/toolkit/query';
 /* ================= SLICE IMPORTS ================= */
 
 import userSliceReducer from './userSlice';
-import planReducer from './planSlice';
 import rideReducer from './rideSlice';
 import chatReducer from './chatSlice';
 
@@ -33,7 +32,6 @@ const userPersistConfig = {
 
 const appReducer = combineReducers({
   userSlice: persistReducer(userPersistConfig, userSliceReducer),
-  plan: planReducer,
   ride: rideReducer,
   chat: chatReducer,
 
@@ -57,7 +55,6 @@ const persistConfig = {
   storage: AsyncStorage,
 
   whitelist: [
-    'plan',
     'ride',
     'chat',
   ],

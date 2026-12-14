@@ -171,13 +171,19 @@ const DrivingTestResultScreen = ({ navigation, route }: any) => {
       <View style={[styles.bottomBar, { borderTopColor: isDark ? '#334155' : '#E2E8F0', backgroundColor: theme.colors.background }]}>
         <TouchableOpacity
           style={styles.doneBtn}
-          onPress={() => navigation.navigate(OnboardingFinalStatus_Nav)}
+          onPress={() => {
+            if (navigation.canGoBack()) {
+              navigation.goBack();
+            } else {
+              navigation.navigate(OnboardingFinalStatus_Nav);
+            }
+          }}
           activeOpacity={0.85}
         >
           <Text style={[fonts.bold, styles.doneBtnText]}>
-            {t('view_onboarding_status', 'View Final Onboarding Status')}
+            {t('back_to_onboarding_status', 'Back to Onboarding Status')}
           </Text>
-          <Ionicons name="arrow-forward" size={18} color="#FFFFFF" style={{ marginLeft: 6 }} />
+          <Ionicons name="arrow-back" size={18} color="#FFFFFF" style={{ marginLeft: 6 }} />
         </TouchableOpacity>
 
         {!isPass && (

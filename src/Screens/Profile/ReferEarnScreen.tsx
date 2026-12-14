@@ -110,7 +110,7 @@ const ReferEarnScreen = ({ navigation }: any) => {
                 {t('refer_hero_title') || 'Invite Friends, Earn Rewards!'}
               </Text>
               <Text style={[styles.heroSubtitle, { color: textMuted }]}>
-                {t('refer_hero_subtitle') || 'Share your code and earn subscription coupons when your friend completes their first ride'}
+                {t('refer_hero_subtitle') || 'Share your code and earn ride wallet bonuses when your friend completes their first ride'}
               </Text>
             </View>
           </View>
@@ -235,7 +235,7 @@ const ReferEarnScreen = ({ navigation }: any) => {
                   {t('refer_no_coupons') || 'No coupons yet'}
                 </Text>
                 <Text style={[styles.emptyDesc, { color: textMuted }]}>
-                  {t('refer_no_coupons_desc') || 'Invite friends to earn subscription discount coupons!'}
+                  {t('refer_no_coupons_desc') || 'Invite friends to earn ride wallet reward bonuses!'}
                 </Text>
               </View>
             ) : (
@@ -374,7 +374,7 @@ const getDefaultStep = (index: number): string => {
     'Share your referral code with friends',
     'Your friend signs up using your code',
     'They complete their first ride',
-    'Both of you get subscription coupon codes!',
+    'Both of you get ride wallet reward bonuses!',
   ];
   return defaults[index] || '';
 };

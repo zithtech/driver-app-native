@@ -37,9 +37,13 @@ const DrivingTestIntroScreen = ({ navigation }: any) => {
     <SafeAreaView style={[styles.container, { backgroundColor: theme.colors.background }]}>
       {/* HEADER */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
-          <Ionicons name="arrow-back" size={24} color={theme.colors.text} />
-        </TouchableOpacity>
+        {navigation.canGoBack() ? (
+          <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
+            <Ionicons name="arrow-back" size={24} color={theme.colors.text} />
+          </TouchableOpacity>
+        ) : (
+          <View style={styles.backBtn} />
+        )}
         <Text style={[fonts.bold, styles.headerTitle, { color: theme.colors.text }]}>
           {t('driving_test_title', 'Guided Driving Test')}
         </Text>

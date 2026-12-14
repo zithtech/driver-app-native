@@ -11,6 +11,7 @@ import {
   RefreshControl,
   ScrollView,
   Platform,
+  ToastAndroid,
 } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
 import { HapticFeedbackTypes } from 'react-native-haptic-feedback';
@@ -41,7 +42,8 @@ import {
   PoliceVerification,
 } from '../../assets/svg';
 
-import { DocumentUploadScreen_Nav, Dashboard_Nav, VerificationSuccessScreen_Nav, VideoKYCWaiting_Nav } from '../../Navigations/navigations';
+import { DocumentUploadScreen_Nav, Dashboard_Nav, VerificationSuccessScreen_Nav, DrivingTestIntro_Nav } from '../../Navigations/navigations';
+import { isKycVerifiedUser, isOnboardingCompleted, buildSanitizedProfileUpdate } from '../../utils/onboardingNavigation';
 import { useHaptic } from '../../hooks/useHaptic';
 import ImageZoomModal from '../../Components/ImageZoomModal';
 import { resolveImageUrl, resolveAllImageUrls } from '../../utils/imageUtils';
@@ -250,6 +252,12 @@ const DocumentScreen = ({ navigation }: any) => {
     }
   }, [remoteDocs, dispatch, t, showToast, triggerHaptic, DOCUMENTS]);
 
+  useEffect(() => {
+    if (isWaitingForAdmin) {
+      setHideRejectedModal(false);
+    }
+  }, [isWaitingForAdmin]);
+
   useFocusEffect(
     useCallback(() => {
       if (isWaitingForAdmin && user?.driverId) {
@@ -260,9 +268,10 @@ const DocumentScreen = ({ navigation }: any) => {
             // Re-fetch driver profile to get latest onboarding_status
             const profileResult = await fetchProfile().unwrap();
             const profile = profileResult?.data || profileResult;
-            if (profile?.onboarding_status && profile.onboarding_status !== user?.onboarding_status) {
-              // Sync whole profile to get status, status_reason, etc.
-              dispatch(setUser(profile));
+            const latestStatus = profile?.onboarding_status || profile?.onboardingStatus;
+            if (profile && latestStatus && latestStatus !== user?.onboarding_status) {
+              const corrected = buildSanitizedProfileUpdate(profile, { currentUser: user });
+              dispatch(setUser(corrected));
             }
           } catch (_) { }
         }, 10000);
@@ -270,28 +279,30 @@ const DocumentScreen = ({ navigation }: any) => {
       return () => {
         if (pollRef.current) clearInterval(pollRef.current);
       };
-    }, [isWaitingForAdmin, user?.driverId])
+    }, [isWaitingForAdmin, user?.driverId, user?.onboarding_status, refetch, fetchProfile, dispatch])
   );
 
-  // 🛡️ Navigate away if onboarding status changes to complete (e.g. via Socket or Polling)
+  // 🛡️ Navigate away only when documents are verified or onboarding advances
   useEffect(() => {
-    const status = user?.onboarding_status;
-    const accountStatus = user?.status;
-    const kycStatus = user?.kyc_status;
-    const kycStatusStr = typeof kycStatus === 'object' ? kycStatus?.overallStatus : kycStatus;
+    const status = (user?.onboarding_status || '').toUpperCase();
 
-    if (
-      status === 'DOCUMENTS_APPROVED' ||
-      status === 'DOCUMENTS_VERIFIED' ||
-      status === 'ONBOARDING_COMPLETED' ||
-      status === 'ACTIVE' ||
-      accountStatus === 'active' ||
-      kycStatusStr === 'verified'
-    ) {
+    if (isOnboardingCompleted(user)) {
+      if (pollRef.current) clearInterval(pollRef.current);
+      navigation.replace(Dashboard_Nav);
+      return;
+    }
+
+    if (isKycVerifiedUser(user)) {
+      if (pollRef.current) clearInterval(pollRef.current);
+      navigation.replace(DrivingTestIntro_Nav);
+      return;
+    }
+
+    if (status === 'DOCUMENTS_APPROVED' || status === 'DOCUMENTS_VERIFIED') {
       if (pollRef.current) clearInterval(pollRef.current);
       navigation.replace(VerificationSuccessScreen_Nav);
     }
-  }, [user?.onboarding_status, user?.status, user?.kyc_status, navigation]);
+  }, [user, navigation]);
 
   /* ---------------- PROGRESS ---------------- */
 
@@ -388,7 +399,7 @@ const DocumentScreen = ({ navigation }: any) => {
     return { otherDocs: DOCUMENTS };
   }, [DOCUMENTS]);
 
-  const allUploaded = Platform.OS === 'ios' ? true : uploadedCount === requiredDocuments.length;
+  const allUploaded = uploadedCount === requiredDocuments.length;
 
   const rejectedDocs = useMemo(() => {
     return otherDocs.filter(doc => getDocState(doc).status?.toLowerCase() === 'rejected');
@@ -402,32 +413,28 @@ const DocumentScreen = ({ navigation }: any) => {
     if (!user?.driverId) { return; }
 
     try {
-      if (Platform.OS === 'ios') {
-        // Temporarily skip document submission for iOS
-        triggerHaptic(HapticFeedbackTypes.notificationSuccess);
+      const submitRes = await submitDocuments(user.driverId).unwrap();
+      triggerHaptic(HapticFeedbackTypes.notificationSuccess);
+
+      if (Platform.OS === 'android') {
+        ToastAndroid.show(t('upload_successful_msg_plural', 'Your documents uploaded successfully.'), ToastAndroid.SHORT);
+      } else {
         showToast({
           type: 'success',
-          message: 'Documents skipped for iOS.',
+          message: t('upload_successful_msg_plural', 'Your documents uploaded successfully.'),
           duration: 3000,
         });
-        setTimeout(() => {
-          dispatch(setUser({ onboarding_status: 'DOCUMENTS_VERIFIED' }));
-        }, 1500);
-        return;
       }
 
-      await submitDocuments(user.driverId).unwrap();
-      triggerHaptic(HapticFeedbackTypes.notificationSuccess);
-      
-      showToast({
-        type: 'success',
-        message: t('upload_successful_msg_plural', 'Your documents uploaded successfully.'),
-        duration: 3000,
-      });
+      const nextStatus =
+        submitRes?.data?.onboarding_status ||
+        submitRes?.onboarding_status ||
+        'DOCS_SUBMITTED';
 
       setTimeout(() => {
-        dispatch(setUser({ onboarding_status: 'DOCS_SUBMITTED' }));
-      }, 1500);
+        setHideRejectedModal(false);
+        dispatch(setUser({ onboarding_status: nextStatus }));
+      }, 800);
     } catch (error: any) {
       console.error('Failed to submit docs:', error);
       setSubmissionStatus('failed');
@@ -451,16 +458,25 @@ const DocumentScreen = ({ navigation }: any) => {
           setHideRejectedModal(true);
         }}
         fonts={fonts}
-        onCheckStatus={() => {
-          refetch();
-          fetchProfile();
-          showToast({ message: t('check_status') || 'Refreshing...', type: 'info' });
+        onCheckStatus={async () => {
+          if (Platform.OS === 'android') {
+            ToastAndroid.show(t('check_status') || 'Refreshing...', ToastAndroid.SHORT);
+          } else {
+            showToast({ message: t('check_status') || 'Refreshing...', type: 'info' });
+          }
+          try {
+            await refetch();
+            const profileResult = await fetchProfile().unwrap();
+            const profile = profileResult?.data || profileResult;
+            const latestStatus = profile?.onboarding_status || profile?.onboardingStatus;
+            if (profile && latestStatus) {
+              const corrected = buildSanitizedProfileUpdate(profile, { currentUser: user });
+              dispatch(setUser(corrected));
+            }
+          } catch (_) { }
         }}
         onContactSupport={() => {
           Linking.openURL('tel:+919043522612');
-        }}
-        onRequestVideoKyc={() => {
-          navigation.navigate(VideoKYCWaiting_Nav);
         }}
       />
 
@@ -689,27 +705,6 @@ const DocumentScreen = ({ navigation }: any) => {
         >
           {allUploaded && !isSubmitting ? t('ready_to_submit') : t('submit_for_verification')}
         </Button>
-        
-        <TouchableOpacity
-          activeOpacity={0.8}
-          onPress={() => {
-            triggerHaptic(HapticFeedbackTypes.impactLight);
-            navigation.navigate(VideoKYCWaiting_Nav);
-          }}
-          style={[
-            styles.skipToVideoBtn,
-            {
-              paddingVertical: selectByDevice({ small: 8, medium: 10, large: 12 }),
-              backgroundColor: isDark ? 'rgba(37, 99, 235, 0.12)' : '#EFF6FF',
-              borderColor: isDark ? 'rgba(37, 99, 235, 0.3)' : '#BFDBFE',
-            },
-          ]}
-        >
-          <Ionicons name="videocam" size={selectByDevice({ small: 16, medium: 18, large: 20 })} color="#2563EB" />
-          <Text maxFontSizeMultiplier={1.25} style={[fonts.bold, { color: '#2563EB', fontSize: selectByDevice({ small: rms(12), medium: rms(13), large: rms(14) }), marginLeft: 8 }]}>
-            {t('skip_upload_video_kyc', 'Skip Upload & Verify via Video KYC →')}
-          </Text>
-        </TouchableOpacity>
 
         <View style={styles.secureInfoContainer}>
           <Ionicons name="lock-closed-outline" size={selectByDevice({ small: 12, medium: 14, large: 16 })} color="#6B7280" />
@@ -1235,15 +1230,5 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
-  },
-  skipToVideoBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 12,
-    borderWidth: 1,
-    marginTop: 10,
   },
 });

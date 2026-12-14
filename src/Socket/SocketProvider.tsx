@@ -13,6 +13,7 @@ import audioService from "../utils/audioService";
 import { setUser } from "../redux/userSlice";
 import { driverApi } from "../service/driverApi";
 import { setCurrentRide } from "../redux/rideSlice";
+import { buildSanitizedProfileUpdate } from "../utils/onboardingNavigation";
 
 interface Props {
     children: React.ReactNode;
@@ -206,8 +207,9 @@ export const SocketProvider: React.FC<Props> = ({ children }) => {
                     .unwrap()
                     .then((profileResult: any) => {
                         const profile = profileResult?.data || profileResult;
-                        if (profile?.onboarding_status) {
-                            dispatch(setUser(profile));
+                        if (profile) {
+                            const corrected = buildSanitizedProfileUpdate(profile);
+                            dispatch(setUser(corrected));
                         }
                     })
                     .catch(() => {});
@@ -228,40 +230,29 @@ export const SocketProvider: React.FC<Props> = ({ children }) => {
             }
         });
 
-        // 🛡️ Plan Eligibility Update Listener
-        socketService.on("PLAN_ELIGIBILITY_UPDATE", async (data: any) => {
-            console.log('[SocketProvider] Plan eligibility update received:', data);
-            if (data.eligibility) {
+        // 💰 Ride Wallet Update Listener (recharge credit, post-ride deduction, admin adjustment)
+        const handleWalletUpdate = (data: any) => {
+            console.log('[SocketProvider] Wallet update received:', data);
+            dispatch(driverApi.util.invalidateTags(['RideWallet', 'Driver']));
+            const availableBalance = data?.available_balance ?? data?.balance;
+            if (availableBalance !== undefined) {
                 dispatch(setUser({
-                    subscription_eligibility: data.eligibility
+                    wallet_balance: Number(availableBalance),
+                    ride_wallet: {
+                        available_balance: Number(availableBalance),
+                        total_credited: Number(data?.total_credited ?? 0),
+                        total_deducted: Number(data?.total_deducted ?? 0),
+                        low_balance_threshold: data?.low_balance_threshold,
+                        min_required_balance: data?.min_required_balance,
+                        last_recharge_at: data?.last_recharge_at ?? null,
+                    },
                 }));
-
-                try {
-                    const notifee = (await import('@notifee/react-native')).default;
-                    let planNames = [];
-                    if (data.eligibility.premium) planNames.push('Premium');
-                    if (data.eligibility.elite) planNames.push('Elite');
-
-                    if (planNames.length > 0) {
-                        const channelId = await notifee.createChannel({
-                            id: 'default',
-                            name: 'Default Channel',
-                        });
-                        
-                        await notifee.displayNotification({
-                            title: 'Subscription Update',
-                            body: `Admin has granted you access to ${planNames.join(' & ')} plan(s).`,
-                            android: {
-                                channelId,
-                                smallIcon: 'ic_launcher', // standard RN icon name
-                            },
-                        });
-                    }
-                } catch (error) {
-                    console.error('Failed to display plan eligibility notification:', error);
-                }
             }
-        });
+        };
+
+        socketService.on("WALLET_UPDATED", handleWalletUpdate);
+        socketService.on("WALLET_CREDITED", handleWalletUpdate);
+        socketService.on("WALLET_DEDUCTED", handleWalletUpdate);
 
         return () => {
             socketService.removeConnectionListener(connectionListener);
@@ -273,7 +264,9 @@ export const SocketProvider: React.FC<Props> = ({ children }) => {
             socketService.off("NEW_SCHEDULED_RIDE");
             socketService.off("ACCOUNT_STATUS_UPDATE");
             socketService.off("DOCUMENT_STATUS_UPDATE");
-            socketService.off("PLAN_ELIGIBILITY_UPDATE");
+            socketService.off("WALLET_UPDATED", handleWalletUpdate);
+            socketService.off("WALLET_CREDITED", handleWalletUpdate);
+            socketService.off("WALLET_DEDUCTED", handleWalletUpdate);
             // Do NOT disconnect the service here as it might be used globally
         };
     }, [driverId, role]);

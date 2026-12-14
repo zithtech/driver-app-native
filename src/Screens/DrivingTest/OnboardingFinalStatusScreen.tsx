@@ -16,6 +16,7 @@ import { Text } from '../../Components';
 import { setUser } from '../../redux/userSlice';
 import { Dashboard_Nav, DeviceCompatibilityCheck_Nav, DrivingTestResult_Nav, HelpCenter_Nav } from '../../Navigations/navigations';
 import { useGetOnboardingFinalStatusQuery } from '../../service/driverApi';
+import { updateOnboardingGate } from '../../utils/onboardingNavigation';
 
 export type FinalStatusType =
   | 'PENDING_ADMIN_APPROVAL'
@@ -24,7 +25,7 @@ export type FinalStatusType =
   | 'RETEST_REQUIRED'
   | 'COMPLETED';
 
-const OnboardingFinalStatusScreen = ({ navigation }: any) => {
+const OnboardingFinalStatusScreen = ({ navigation, route }: any) => {
   const { theme, isDark } = useAppTheme();
   const fonts = theme.fonts as any;
   const { t } = useTranslation();
@@ -49,13 +50,22 @@ const OnboardingFinalStatusScreen = ({ navigation }: any) => {
     }, [driverId, refetch])
   );
 
+  // Poll every 15s while waiting for final admin clearance
+  useEffect(() => {
+    if (!driverId || status !== 'PENDING_ADMIN_APPROVAL') return;
+    const interval = setInterval(() => {
+      refetch();
+    }, 15000);
+    return () => clearInterval(interval);
+  }, [driverId, status, refetch]);
+
   // Sync server onboarding status
   useEffect(() => {
     if (statusData) {
       const obStatus = (statusData.onboardingStatus || '').toUpperCase();
       const finalApproval = (statusData.stages?.finalApproval?.status || '').toUpperCase();
 
-      if (obStatus === 'ACTIVE' || finalApproval === 'APPROVED') {
+      if (obStatus === 'ACTIVE' || obStatus === 'ONBOARDING_COMPLETED' || finalApproval === 'APPROVED') {
         setStatus('APPROVED');
       } else if (obStatus === 'REJECTED' || finalApproval === 'REJECTED') {
         setStatus('REJECTED');
@@ -74,10 +84,22 @@ const OnboardingFinalStatusScreen = ({ navigation }: any) => {
   };
 
   const handleGoToDashboard = () => {
-    dispatch(setUser({ onboarding_status: 'ACTIVE', status: 'active' }));
+    // Persist final approval to local gate
+    updateOnboardingGate(driverId, { finalApproved: true });
+    dispatch(setUser({ onboarding_status: 'ACTIVE', status: 'active', onboarding_completed: true }));
     navigation.reset({
       index: 0,
       routes: [{ name: Dashboard_Nav }],
+    });
+  };
+
+  const handleChoosePlan = () => {
+    // Persist final approval to local gate
+    updateOnboardingGate(driverId, { finalApproved: true });
+    dispatch(setUser({ onboarding_status: 'ACTIVE', status: 'active', onboarding_completed: true }));
+    navigation.reset({
+      index: 1,
+      routes: [{ name: Dashboard_Nav }, { name: 'RechargePlanScreen' }],
     });
   };
 
@@ -85,7 +107,16 @@ const OnboardingFinalStatusScreen = ({ navigation }: any) => {
     statusData?.stages?.drivingTest?.score !== null &&
     statusData?.stages?.drivingTest?.score !== undefined
       ? statusData.stages.drivingTest.score
-      : null;
+      : (typeof route?.params?.score === 'number' ? route.params.score : null);
+
+  const navigateToReport = () => {
+    navigation.navigate(DrivingTestResult_Nav, {
+      score: driveScore ?? undefined,
+      verdict: route?.params?.verdict,
+      breakdown: route?.params?.breakdown,
+      sessionId: route?.params?.sessionId,
+    });
+  };
 
   const getStatusConfig = () => {
     switch (status) {
@@ -162,7 +193,7 @@ const OnboardingFinalStatusScreen = ({ navigation }: any) => {
                 borderColor: isDark ? 'rgba(59, 130, 246, 0.35)' : '#BFDBFE',
               },
             ]}
-            onPress={() => navigation.navigate(DrivingTestResult_Nav, { score: driveScore ?? undefined })}
+            onPress={navigateToReport}
             activeOpacity={0.8}
           >
             <Ionicons name="document-text-outline" size={14} color="#2563EB" style={{ marginRight: 4 }} />
@@ -232,7 +263,7 @@ const OnboardingFinalStatusScreen = ({ navigation }: any) => {
         {/* STAGE 4 */}
         <TouchableOpacity
           style={[styles.stageCard, { backgroundColor: theme.colors.card }]}
-          onPress={() => navigation.navigate(DrivingTestResult_Nav, { score: driveScore ?? undefined })}
+          onPress={navigateToReport}
           activeOpacity={0.75}
         >
           <View style={styles.stageIconBox}>
@@ -279,6 +310,18 @@ const OnboardingFinalStatusScreen = ({ navigation }: any) => {
             <Text style={[fonts.bold, styles.mainCtaText]}>{cfg.ctaText}</Text>
           )}
         </TouchableOpacity>
+        {(status === 'APPROVED' || status === 'COMPLETED') && (
+          <TouchableOpacity
+            style={[styles.secondaryCtaBtn, { borderColor: isDark ? '#475569' : '#CBD5E1' }]}
+            onPress={handleChoosePlan}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="wallet-outline" size={18} color={theme.colors.text} style={{ marginRight: 6 }} />
+            <Text style={[fonts.bold, { color: theme.colors.text, fontSize: 15 }]}>
+              {t('recharge_ride_wallet', 'Recharge Ride Wallet')}
+            </Text>
+          </TouchableOpacity>
+        )}
       </View>
     </SafeAreaView>
   );
@@ -408,5 +451,14 @@ const styles = StyleSheet.create({
   mainCtaText: {
     color: '#FFFFFF',
     fontSize: 16,
+  },
+  secondaryCtaBtn: {
+    marginTop: 10,
+    height: 48,
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 });

@@ -16,7 +16,7 @@ interface Props {
     profileImage?: string;
     onSettingsPress: () => void;
     onProfilePress: () => void;
-    subscription?: any;
+    walletBalance?: number;
 }
 
 const DashboardProfileHeader: React.FC<Props> = ({
@@ -27,7 +27,7 @@ const DashboardProfileHeader: React.FC<Props> = ({
     profileImage,
     onSettingsPress,
     onProfilePress,
-    subscription,
+    walletBalance,
 }) => {
     const { theme, isDark } = useAppTheme();
     const { t } = useTranslation();
@@ -39,41 +39,6 @@ const DashboardProfileHeader: React.FC<Props> = ({
     }, [profileImage]);
 
     const pulseAnim = useRef(new Animated.Value(1)).current;
-
-    // ── Plan Tag Logic ──
-    const planName = subscription?.plan?.name || subscription?.plan?.plan_name || subscription?.plan_name || '';
-    const lowerName = planName.toLowerCase();
-    const tierId = lowerName.includes('elite') ? 'elite' :
-        lowerName.includes('premium') ? 'premium' :
-            lowerName.includes('gold') ? 'premium' :
-                lowerName.includes('free') ? 'basic' :
-                    (subscription?.status === 'active' || subscription?.platform_subscription_id) ? 'basic' : 'basic';
-
-    // 🛡️ Extra fallback: If we have an active subscription but no plan name, default to basic
-    const finalTierId = (subscription?.status === 'active' && !tierId) ? 'basic' : tierId;
-
-    const TIERS: any = {
-        basic: {
-            label: t('basic'),
-            color: isDark ? '#60A5FA' : '#2563EB',
-            bg: isDark ? theme.colors.card : '#eff6ff',
-            icon: 'shield-checkmark',
-        },
-        elite: {
-            label: t('elite'),
-            color: isDark ? '#818CF8' : '#152D5E',
-            bg: isDark ? '#1e1b4b' : '#e0e7ff',
-            icon: 'diamond',
-        },
-        premium: {
-            label: t('premium'),
-            color: '#F59E0B',
-            bg: isDark ? '#451a03' : '#FEF3C7',
-            icon: 'trophy',
-        },
-    };
-
-    const currentTier = TIERS[finalTierId] || TIERS.basic;
 
     // ── Greeting based on time ──
     const getGreeting = () => {
@@ -135,10 +100,12 @@ const DashboardProfileHeader: React.FC<Props> = ({
                             </Text>
                         </View>
 
-                        {subscription?.status === 'active' && (
-                            <View style={[styles.badge, { marginLeft: s(10), backgroundColor: currentTier.bg }]}>
-                                <Ionicons name={currentTier.icon} size={ms(12)} color={currentTier.color} style={{ marginRight: s(4) }} />
-                                <Text style={[styles.badgeText, { color: currentTier.color }]} numberOfLines={1} adjustsFontSizeToFit>{currentTier.label}</Text>
+                        {walletBalance !== undefined && (
+                            <View style={[styles.badge, { marginLeft: s(8), backgroundColor: isDark ? 'rgba(22, 163, 74, 0.15)' : '#DCFCE7' }]}>
+                                <Ionicons name="wallet-outline" size={ms(12)} color="#16A34A" style={{ marginRight: s(4) }} />
+                                <Text style={[styles.badgeText, { color: '#16A34A' }]} numberOfLines={1} adjustsFontSizeToFit>
+                                    ₹{Math.floor(walletBalance).toLocaleString('en-IN')}
+                                </Text>
                             </View>
                         )}
                     </View>

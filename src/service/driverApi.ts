@@ -9,7 +9,7 @@ import { baseQueryWithReauth } from './baseQueryWithReauth';
 export const driverApi = createApi({
   reducerPath: 'driverApi',
   baseQuery: baseQueryWithReauth,
-  tagTypes: ['Driver', 'Documents', 'TripVerification', 'Referral', 'Support', 'DrivingTest'],
+  tagTypes: ['Driver', 'Documents', 'TripVerification', 'Referral', 'Support', 'DrivingTest', 'RideWallet'],
 
   endpoints: (builder) => ({
 
@@ -213,6 +213,28 @@ export const driverApi = createApi({
         method: 'GET',
       }),
       providesTags: ['Driver'],
+    }),
+
+    // Driver: Accept incoming Admin Video KYC call
+    acceptIncomingVideoKyc: builder.mutation<any, { sessionId: string; driverId: string }>({
+      query: ({ sessionId, driverId }) => ({
+        url: `/kyc/video/driver-accept/${sessionId}`,
+        method: 'POST',
+        body: { driverId },
+      }),
+      invalidatesTags: ['Driver'],
+    }),
+
+    // Driver: Decline incoming Admin Video KYC call
+    declineIncomingVideoKyc: builder.mutation<
+      any,
+      { sessionId: string; driverId: string; reason?: string }
+    >({
+      query: ({ sessionId, driverId, reason }) => ({
+        url: `/kyc/video/driver-decline/${sessionId}`,
+        method: 'POST',
+        body: { driverId, reason },
+      }),
     }),
 
     /* ─────────── GUIDED VIDEO DRIVING TEST (/driving-test) ─────────── */
@@ -463,7 +485,7 @@ export const driverApi = createApi({
         method: 'POST',
         body,
       }),
-      invalidatesTags: ['Driver'],
+      invalidatesTags: ['Driver', 'RideWallet'],
     }),
 
     skipTrip: builder.mutation<any, string>({
@@ -516,7 +538,7 @@ export const driverApi = createApi({
       providesTags: ['Driver'],
     }),
 
-    /* ─────────── WALLET (/drivers/wallet) ─────────── */
+    /* ─────────── EXISTING WALLET (/drivers/wallet) — UNCHANGED ─────────── */
 
     // Get wallet balance
     getWalletBalance: builder.query<any, string>({
@@ -547,6 +569,78 @@ export const driverApi = createApi({
         body: { amount, razorpay_order_id, razorpay_payment_id, razorpay_signature },
       }),
       invalidatesTags: ['Driver'],
+    }),
+
+    /* ─────────── SEPARATE RIDE-VALUE WALLET & RECHARGE PLANS ─────────── */
+
+    // Fetch backend-configured 1:10 recharge plans
+    getRechargePlans: builder.query<any, void>({
+      query: () => '/recharge-plans',
+      providesTags: ['RideWallet'],
+    }),
+
+    // Create one-time Razorpay order for selected recharge plan (with optional bonus promo_code)
+    createRechargeOrder: builder.mutation<any, { plan_id: number | string; idempotency_key: string; promo_code?: string }>({
+      query: (body) => ({
+        url: '/wallet/recharge/create-order',
+        method: 'POST',
+        body,
+      }),
+    }),
+
+    // List available promo / referral bonus codes for the driver
+    getAvailablePromos: builder.query<any, void>({
+      query: () => '/promos/available',
+      providesTags: ['RideWallet', 'Referral'],
+    }),
+
+    // Validate a promo code against a recharge ride-value amount
+    validatePromoCode: builder.mutation<any, { code: string; amount: number }>({
+      query: (body) => ({
+        url: '/promos/validate',
+        method: 'POST',
+        body,
+      }),
+    }),
+
+    // Verify Razorpay payment signature & credit 10x ride value server-side
+    verifyRechargePayment: builder.mutation<any, { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }>({
+      query: (body) => ({
+        url: '/wallet/recharge/verify',
+        method: 'POST',
+        body,
+      }),
+      invalidatesTags: ['RideWallet', 'Driver'],
+    }),
+
+    // Check recharge payment/credit status for network recovery
+    getRechargeStatus: builder.query<any, string>({
+      query: (orderId) => `/wallet/recharge/status/${orderId}`,
+      providesTags: ['RideWallet'],
+    }),
+
+    // Get available ride-value wallet balance
+    getRideWalletBalance: builder.query<any, string | void>({
+      query: () => '/wallet/balance',
+      providesTags: ['RideWallet', 'Driver'],
+    }),
+
+    // Get full ride-value wallet summary (available, total credited, total deducted)
+    getRideWalletSummary: builder.query<any, string | void>({
+      query: () => '/wallet/summary',
+      providesTags: ['RideWallet', 'Driver'],
+    }),
+
+    // Get paginated ride-value wallet transactions (recharges, ride deductions, adjustments)
+    getRideWalletTransactions: builder.query<any, { limit?: number; offset?: number; type?: string; source?: string } | void>({
+      query: (args) => {
+        const { limit = 20, offset = 0, type, source } = args || {};
+        const params = [`limit=${limit}`, `offset=${offset}`];
+        if (type) params.push(`type=${encodeURIComponent(type)}`);
+        if (source) params.push(`source=${encodeURIComponent(source)}`);
+        return `/wallet/transactions?${params.join('&')}`;
+      },
+      providesTags: ['RideWallet', 'Driver'],
     }),
 
     /* ─────────── RIDE ACTIVITY (/drivers/activity) ─────────── */
@@ -681,13 +775,27 @@ export const {
   useGetEarningsTransactionsQuery,
   useLazyGetEarningsTransactionsQuery,
 
-  // Wallet
+  // Existing Wallet
   useGetWalletBalanceQuery,
   useLazyGetWalletBalanceQuery,
   useGetWalletTransactionsQuery,
   useLazyGetWalletTransactionsQuery,
   useCreateWalletTopupOrderMutation,
   useVerifyWalletTopupPaymentMutation,
+
+  // Separate Ride-Value Wallet & Recharge Plans
+  useGetRechargePlansQuery,
+  useLazyGetRechargePlansQuery,
+  useCreateRechargeOrderMutation,
+  useVerifyRechargePaymentMutation,
+  useGetRechargeStatusQuery,
+  useLazyGetRechargeStatusQuery,
+  useGetRideWalletBalanceQuery,
+  useLazyGetRideWalletBalanceQuery,
+  useGetRideWalletSummaryQuery,
+  useLazyGetRideWalletSummaryQuery,
+  useGetRideWalletTransactionsQuery,
+  useLazyGetRideWalletTransactionsQuery,
 
   // FCM Token
   useSaveFcmTokenMutation,
@@ -729,12 +837,14 @@ export const {
   // SOS
   useTriggerSosMutation,
 
-  // Referral
+  // Referral & Promo Bonus
   useGetMyReferralCodeQuery,
   useLazyGetMyReferralCodeQuery,
   useGetMyReferralStatsQuery,
   useLazyGetMyReferralStatsQuery,
   useApplyReferralCodeMutation,
+  useGetAvailablePromosQuery,
+  useValidatePromoCodeMutation,
 
   // Support
   useGetSupportFaqsQuery,
@@ -756,6 +866,8 @@ export const {
   useTimeoutVideoKycToScheduleMutation,
   useGetScheduledKycAppointmentQuery,
   useLazyGetScheduledKycAppointmentQuery,
+  useAcceptIncomingVideoKycMutation,
+  useDeclineIncomingVideoKycMutation,
 
   // Guided Video Driving Test
   useGetDrivingTestEligibilityQuery,

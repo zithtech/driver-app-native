@@ -59,7 +59,6 @@ export interface UserState {
   isApproved?: boolean;
   isOnline?: boolean;
   driverStatus?: 'OFFLINE' | 'ONLINE' | 'ON_TRIP' | 'HAS_UPCOMING_SCHEDULED';
-  subscription_active?: boolean;
 
   isProfileVerified?: boolean;
   isDocumentVerified?: boolean;
@@ -82,7 +81,6 @@ export interface UserState {
   | 'DRIVING_TEST_PENDING_APPROVAL'
   | 'DRIVING_TEST_RETEST_REQUIRED'
   | 'ONBOARDING_COMPLETED'
-  | 'SUBSCRIPTION_ACTIVE'
   | 'ACTIVE'
   | string;
   onboarding_step?: number;
@@ -134,8 +132,16 @@ export interface UserState {
   /* Referral */
   referred_by?: string;
   
-  /* Credit / Wallet */
+  /* Ride Value Wallet */
   wallet_balance?: number;
+  ride_wallet?: {
+    available_balance: number;
+    total_credited: number;
+    total_deducted: number;
+    low_balance_threshold?: number;
+    min_required_balance?: number;
+    last_recharge_at?: string | null;
+  };
   credit?: {
     limit: number;
     balance: number;
@@ -146,13 +152,6 @@ export interface UserState {
 
   /** Raw document metadata from backend */
   documents_data?: any[];
-
-  /* Subscription Eligibility */
-  subscription_eligibility?: {
-    basic: boolean;
-    elite: boolean;
-    premium: boolean;
-  };
 }
 
 /* ================= REQUEST STATUS ================= */

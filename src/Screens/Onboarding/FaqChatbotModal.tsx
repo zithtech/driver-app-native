@@ -39,7 +39,7 @@ const CATEGORY_OPTIONS = [
   { key: 'documents', label: '📄 Documents', icon: 'document-text-outline' },
   { key: 'app_crash', label: '🐛 App Issue', icon: 'bug-outline' },
   { key: 'account', label: '👤 Account', icon: 'person-outline' },
-  { key: 'subscription', label: '📦 Subscription', icon: 'cube-outline' },
+  { key: 'recharge', label: '⚡ Recharge & Wallet', icon: 'wallet-outline' },
   { key: 'rides', label: '🚗 Rides', icon: 'car-outline' },
   { key: 'general', label: '❓ Other', icon: 'help-circle-outline' },
 ];
@@ -48,7 +48,7 @@ const INITIAL_BOT_MESSAGE = "Hi there! 👋 I'm your T2drive Assistant. How can 
 const AGENT_TIMEOUT_MS = 30000; // 30 seconds
 
 const QUICK_REPLIES = [
-  { label: '📦 Subscription Plan', text: 'What is the subscription plan?' },
+  { label: '⚡ Recharge Plans', text: 'How do recharge plans work?' },
   { label: '💰 Check Earnings', text: 'How do I get paid?' },
   { label: '🚗 Accept Rides', text: 'How do I accept a ride?' },
   { label: '📄 Documents', text: 'Why was my document rejected?' },
@@ -235,8 +235,8 @@ const FaqChatbotModal = ({ visible, onClose }: any) => {
     }
 
     // Advanced AI Logic Additions
-    if (text.includes('plan') || text.includes('subscription') || text.includes('package') || text.includes('renewal')) {
-      return { text: "We offer Weekly and Monthly subscription plans for drivers. You can view, upgrade, or renew your active plan directly from the 'Subscription' section in your Driver App menu." };
+    if (text.includes('plan') || text.includes('recharge') || text.includes('wallet') || text.includes('10x') || text.includes('subscription')) {
+      return { text: "T2drive uses a prepaid Ride Wallet with 10x ride value! Recharge once (e.g., pay ₹100 to get ₹1,000 ride value) from Profile → Recharge Ride Wallet. Your balance never expires, has no auto-renewal, and is deducted only after completed rides." };
     }
     
     if (text.includes('price') || text.includes('fare') || text.includes('earnings') || text.includes('money') || text.includes('paid')) {
@@ -263,7 +263,7 @@ const FaqChatbotModal = ({ visible, onClose }: any) => {
     setFailCount(nextFail);
 
     if (nextFail === 1) {
-      return { text: "I'm sorry, I didn't quite get that. Could you try rephrasing? I can help with rides, earnings, documents, and subscriptions." };
+      return { text: "I'm sorry, I didn't quite get that. Could you try rephrasing? I can help with rides, earnings, documents, and wallet recharges." };
     }
     
     if (nextFail === 2) {

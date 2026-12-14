@@ -1,11 +1,28 @@
 import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { storage } from '../service/utils/storage';
-import { useGetDriverByIdQuery, useGetActiveTripQuery, useLazyGetTripByIdQuery } from '../service/driverApi';
+import {
+    useGetDriverByIdQuery,
+    useGetActiveTripQuery,
+    useLazyGetTripByIdQuery,
+    useLazyGetOnboardingFinalStatusQuery,
+    useLazyGetVideoKycStatusQuery,
+} from '../service/driverApi';
 import { useGetMeQuery } from '../service/userApi';
 import { setUser, clearUser } from '../redux/userSlice';
 import { setCurrentRide, setMyAcceptedRideId } from '../redux/rideSlice';
 import { RootState } from '../redux/store';
+import {
+    areRequiredDocumentsVerified,
+    getOnboardingGate,
+    LAST_ROUTE_STORAGE_KEY,
+    ONBOARDING_GATE_STORAGE_KEY,
+    OnboardingGateState,
+    PENDING_DRIVING_TEST_COMPLETION_KEY,
+    resolveProfileOnboardingState,
+    SavedRouteState,
+    shouldCheckBackendStages,
+} from '../utils/onboardingNavigation';
 
 export const useAuthBootstrap = () => {
     const dispatch = useDispatch();
@@ -16,9 +33,14 @@ export const useAuthBootstrap = () => {
     const [tripProcessed, setTripProcessed] = useState(false);
     const [minTimeElapsed, setMinTimeElapsed] = useState(false);
     const [storageChecked, setStorageChecked] = useState(false);
+    const [savedRoute, setSavedRoute] = useState<SavedRouteState | null>(null);
+    const [hasPendingDrivingTestCompletion, setHasPendingDrivingTestCompletion] = useState(false);
     const initialBootstrapDoneRef = useRef(false);
-    
+    const localGateRef = useRef<OnboardingGateState | null>(null);
+
     const [getTripById] = useLazyGetTripByIdQuery();
+    const [getOnboardingFinalStatus] = useLazyGetOnboardingFinalStatusQuery();
+    const [getVideoKycStatus] = useLazyGetVideoKycStatusQuery();
 
     // Cleanup on unmount
     useEffect(() => {
@@ -59,17 +81,34 @@ export const useAuthBootstrap = () => {
     useEffect(() => {
         const bootstrap = async () => {
             try {
-                const accessToken = await storage.getAccessToken();
-                const refreshToken = await storage.getRefreshToken();
-                const storedDriverId = await storage.getDriverId();
+                const [accessToken, refreshToken, storedDriverId, lastRoute, pendingCompletion, gateState] = await Promise.all([
+                    storage.getAccessToken(),
+                    storage.getRefreshToken(),
+                    storage.getDriverId(),
+                    storage.get(LAST_ROUTE_STORAGE_KEY),
+                    storage.get(PENDING_DRIVING_TEST_COMPLETION_KEY),
+                    storage.get(ONBOARDING_GATE_STORAGE_KEY),
+                ]);
 
                 console.log('[AuthBootstrap] Phase 1 — Storage read:',
                     'hasAccessToken:', !!accessToken,
                     '| hasRefreshToken:', !!refreshToken,
                     '| storedDriverId:', storedDriverId || 'NULL',
+                    '| lastRoute:', lastRoute?.name || 'NULL',
+                    '| hasPendingCompletion:', !!pendingCompletion?.sessionId,
                 );
 
                 if (!mountedRef.current) { return; }
+
+                if (lastRoute && typeof lastRoute === 'object' && lastRoute.name) {
+                    setSavedRoute(lastRoute as SavedRouteState);
+                }
+                if (pendingCompletion && pendingCompletion.sessionId) {
+                    setHasPendingDrivingTestCompletion(true);
+                }
+                if (gateState && typeof gateState === 'object' && gateState.driverId) {
+                    localGateRef.current = gateState as OnboardingGateState;
+                }
 
                 if (accessToken) {
                     // 🛡️ Only include fields that have actual values — never pass undefined
@@ -98,6 +137,9 @@ export const useAuthBootstrap = () => {
 
     // Track token — reset profileProcessed on token change (handles re-login)
     const user = useSelector((state: RootState) => state.userSlice.user);
+    const userRef = useRef(user);
+    useEffect(() => { userRef.current = user; }, [user]);
+
     const reduxToken = user?.accessToken;
     const prevTokenRef = useRef(reduxToken);
 
@@ -105,27 +147,28 @@ export const useAuthBootstrap = () => {
         if (prevTokenRef.current !== reduxToken) {
             prevTokenRef.current = reduxToken;
             if (reduxToken) {
-                // If the user just actively logged in, we already have their full profile
-                if (user?.isLoggedIn) {
-                    setProfileProcessed(true);
-                } else {
-                    setProfileProcessed(false);
-                }
+                setProfileProcessed(false);
             }
         }
-    }, [reduxToken, user?.isLoggedIn]);
+    }, [reduxToken]);
 
     // Profile rehydration logic
     const driverIdFromRedux = user?.driverId;
     const existingLanguage = user?.language;
     
-    // 🛡️ Track current language in a Ref to avoid dependency loops in profile effects
+    // 🛡️ Track current language & persisted status in Refs to avoid dependency loops in profile effects
     const languageRef = useRef(existingLanguage);
+    const persistedOnboardingStatusRef = useRef(user?.onboarding_status);
     useEffect(() => {
         if (existingLanguage) {
             languageRef.current = existingLanguage;
         }
     }, [existingLanguage]);
+    useEffect(() => {
+        if (user?.onboarding_status) {
+            persistedOnboardingStatusRef.current = user.onboarding_status;
+        }
+    }, [user?.onboarding_status]);
 
     // 🛡️ Log only once per mount/change to reduce console noise
     useEffect(() => {
@@ -168,7 +211,7 @@ export const useAuthBootstrap = () => {
         };
 
         // 1. Resolve driver_id
-        const driver_id = raw.driverId || raw.driver_id || raw.id || activeDriverId;
+        const driver_id = raw.driverId || raw.driver_id || raw.id || driverIdFromRedux;
 
         // 2. Resolve Profile Picture (check all possible variants)
         let profile_picture = resolveImageUrl(
@@ -223,6 +266,18 @@ export const useAuthBootstrap = () => {
                 documents.profileSelfie?.preview;
         }
 
+        const initialResolved = resolveProfileOnboardingState(raw, {
+            currentUser: userRef.current,
+            localGate: localGateRef.current,
+            allRequiredDocsVerified: areRequiredDocumentsVerified(raw.documents || documents),
+            persistedStatus: persistedOnboardingStatusRef.current,
+        });
+
+        let resolvedOnboardingStatus = initialResolved.onboarding_status;
+        if (resolvedOnboardingStatus === 'ADDRESS_COMPLETED' && Object.keys(documents).length > 0) {
+            resolvedOnboardingStatus = 'DOCS_UPLOADING';
+        }
+
         const normalized: Record<string, any> = {
             ...raw,
             driverId: driver_id, 
@@ -233,11 +288,13 @@ export const useAuthBootstrap = () => {
             driverStatus,
             address,
             documents,
+            documents_data: Array.isArray(raw.documents) ? raw.documents : raw.documents_data,
             // 🛡️ PRODUCTION-READY MAPPING: Resolve camelCase vs snake_case conflicts
             first_name: raw.first_name || raw.firstName || '',
             last_name: raw.last_name || raw.lastName || '',
             full_name: raw.full_name || raw.fullName || `${raw.first_name || ''} ${raw.last_name || ''}`.trim() || '',
-            onboarding_status: raw.onboarding_status || raw.onboardingStatus || 'PHONE_VERIFIED',
+            onboarding_status: resolvedOnboardingStatus,
+            onboarding_completed: initialResolved.onboarding_completed,
             phone_number: raw.phone_number || raw.phoneNumber || '',
             rating: raw.rating || raw.driver_rating || 0,
             total_trips: raw.total_trips || raw.trips_count || 0,
@@ -294,23 +351,84 @@ export const useAuthBootstrap = () => {
 
     useEffect(() => {
         if (!mountedRef.current) { return; }
+        let cancelled = false;
 
         if (isSuccess && data?.data) {
-            const normalized = normalizeProfile(data.data);
-            console.log('[AuthBootstrap] ✅ Profile normalized → driverId:', normalized.driverId, '| status:', normalized.onboarding_status);
+            const finalizeProfile = async () => {
+                const rawProfile = data.data;
+                const normalized = normalizeProfile(rawProfile);
+                const dId = normalized.driverId;
 
-            // 🛡️ Ensure we don't overwrite a locally selected language with a backend default during onboarding
-            dispatch(setUser({ 
-                ...normalized, 
-                language: languageRef.current || normalized.language 
-            }));
+                let localGate = localGateRef.current;
+                if (dId && (!localGate || String(localGate.driverId) !== String(dId))) {
+                    localGate = await getOnboardingGate(dId);
+                    localGateRef.current = localGate;
+                }
 
-            if (normalized.driverId) {
-                storage.setDriverId(normalized.driverId);
-            }
+                let onboardingStatusData: any = null;
+                let videoKycData: any = null;
 
-            setProfileProcessed(true);
-            setIsBootstrapping(false);
+                if (dId && shouldCheckBackendStages(rawProfile, userRef.current, localGate)) {
+                    const [stageRes, kycRes] = await Promise.allSettled([
+                        getOnboardingFinalStatus({ driverId: dId }, true).unwrap(),
+                        getVideoKycStatus({ driverId: dId }, true).unwrap(),
+                    ]);
+                    if (stageRes.status === 'fulfilled') {
+                        onboardingStatusData = stageRes.value?.data || stageRes.value;
+                    }
+                    if (kycRes.status === 'fulfilled') {
+                        videoKycData = kycRes.value?.data || kycRes.value;
+                    }
+                }
+
+                if (cancelled || !mountedRef.current) { return; }
+
+                const resolved = resolveProfileOnboardingState(rawProfile, {
+                    currentUser: userRef.current,
+                    onboardingStatusData,
+                    videoKycData,
+                    localGate,
+                    allRequiredDocsVerified: areRequiredDocumentsVerified(
+                        rawProfile.documents || normalized.documents
+                    ),
+                    persistedStatus: persistedOnboardingStatusRef.current,
+                });
+
+                let finalOnboardingStatus = resolved.onboarding_status;
+                if (
+                    finalOnboardingStatus === 'ADDRESS_COMPLETED' &&
+                    Object.keys(normalized.documents || {}).length > 0
+                ) {
+                    finalOnboardingStatus = 'DOCS_UPLOADING';
+                }
+
+                console.log(
+                    '[AuthBootstrap] ✅ Profile normalized → driverId:',
+                    dId,
+                    '| status:',
+                    finalOnboardingStatus,
+                    '| completed:',
+                    resolved.onboarding_completed,
+                );
+
+                dispatch(setUser({
+                    ...normalized,
+                    onboarding_status: finalOnboardingStatus,
+                    onboarding_completed: resolved.onboarding_completed,
+                    language: languageRef.current || normalized.language,
+                }));
+
+                if (dId) {
+                    storage.setDriverId(dId);
+                }
+
+                setProfileProcessed(true);
+            };
+
+            finalizeProfile();
+            return () => {
+                cancelled = true;
+            };
         } else if (error) {
             const isNetworkError = 'status' in error && error.status === 'FETCH_ERROR';
             if (isNetworkError) {
@@ -322,9 +440,8 @@ export const useAuthBootstrap = () => {
             }
 
             setProfileProcessed(true);
-            setIsBootstrapping(false);
         }
-    }, [data, error, isSuccess, dispatch, activeDriverId]);
+    }, [data, error, isSuccess, dispatch, activeDriverId, getOnboardingFinalStatus, getVideoKycStatus]);
 
     /* ================= TRIP REHYDRATION ================= */
     const { 
@@ -441,5 +558,7 @@ export const useAuthBootstrap = () => {
 
     return {
         isBootstrapping: !initialBootstrapDoneRef.current && isBootstrapping,
+        savedRoute,
+        hasPendingDrivingTestCompletion,
     };
 };

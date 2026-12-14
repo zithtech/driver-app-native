@@ -60,9 +60,9 @@ const Page3 = () => {
           style={styles.grid}
         >
           <View style={[styles.card, { backgroundColor: theme.colors.card, borderColor: isDark ? 'rgba(255,255,255,0.1)' : '#E5E7EB' }]}>
-            <MCIcon name="calendar-today" size={mS(20)} color="#64B5F6" />
-            <Text adjustsFontSizeToFit numberOfLines={1} style={[styles.cardTitle, { color: theme.colors.text }]}>{t('ob_daily_plans')}</Text>
-            <Text adjustsFontSizeToFit numberOfLines={1} style={[styles.cardSub, { color: isDark ? '#9CA3AF' : '#6B7280' }]}>{t('ob_flexible_options')}</Text>
+            <MCIcon name="flash-outline" size={mS(20)} color="#64B5F6" />
+            <Text adjustsFontSizeToFit numberOfLines={1} style={[styles.cardTitle, { color: theme.colors.text }]}>{t('ob_10x_ride_value', '10x Ride Value')}</Text>
+            <Text adjustsFontSizeToFit numberOfLines={1} style={[styles.cardSub, { color: isDark ? '#9CA3AF' : '#6B7280' }]}>{t('ob_flexible_options', 'Instant wallet credit')}</Text>
           </View>
 
           <View style={[styles.card, { backgroundColor: theme.colors.card, borderColor: isDark ? 'rgba(255,255,255,0.1)' : '#E5E7EB' }]}>
@@ -82,9 +82,9 @@ const Page3 = () => {
           </View>
 
           <View style={[styles.card, { backgroundColor: theme.colors.card, borderColor: isDark ? 'rgba(255,255,255,0.1)' : '#E5E7EB' }]}>
-            <MCIcon name="autorenew" size={mS(20)} color="#64B5F6" />
-            <Text adjustsFontSizeToFit numberOfLines={1} style={[styles.cardTitle, { color: theme.colors.text }]}>{t('ob_auto_renewal')}</Text>
-            <Text adjustsFontSizeToFit numberOfLines={1} style={[styles.cardSub, { color: isDark ? '#9CA3AF' : '#6B7280' }]}>{t('ob_never_miss_day')}</Text>
+            <MCIcon name="infinity" size={mS(20)} color="#64B5F6" />
+            <Text adjustsFontSizeToFit numberOfLines={1} style={[styles.cardTitle, { color: theme.colors.text }]}>{t('ob_never_expires', 'Never Expires')}</Text>
+            <Text adjustsFontSizeToFit numberOfLines={1} style={[styles.cardSub, { color: isDark ? '#9CA3AF' : '#6B7280' }]}>{t('ob_use_anytime', 'Use balance anytime')}</Text>
           </View>
         </Animated.View>
 

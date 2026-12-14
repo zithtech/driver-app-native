@@ -68,6 +68,4 @@ export const ChatHistoryScreen_Nav = 'ChatHistoryScreen';
 export const TicketChatScreen_Nav = 'TicketChatScreen';
 export const Blocked_Nav = 'BlockedScreen'; 
 export const ReferEarn_Nav = 'ReferEarnScreen';
-export const SubscriptionHistory_Nav = 'SubscriptionHistoryScreen';
-export const SubscriptionDetail_Nav = 'SubscriptionDetailScreen';
 

@@ -16,10 +16,8 @@ import Ionicons from 'react-native-vector-icons/Ionicons';
 import { useTranslation } from 'react-i18next';
 import { vS as vs, mS as ms } from '../../../lib/scale';
 import { useSelector, useDispatch } from 'react-redux';
-import { useNavigation, NavigationProp } from '@react-navigation/native';
 import { RootState } from '../../../redux/store';
 import { setTripPreferences } from '../../../redux/userSlice';
-import { useGetMySubscriptionQuery } from '../../../service/userApi';
 import { useAppTheme } from '../../../context/ThemeContext';
 
 interface SettingsModalProps {
@@ -31,9 +29,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }) => {
     const { theme, isDark } = useAppTheme();
     const { t } = useTranslation();
     const dispatch = useDispatch();
-    const navigation = useNavigation<NavigationProp<any>>();
     const { user } = useSelector((state: RootState) => state.userSlice);
-    const { data: subData } = useGetMySubscriptionQuery(undefined, { skip: !visible });
 
     const tripPreferences = user?.tripPreferences || {
         local: true,
@@ -43,28 +39,9 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }) => {
         autoAccept: false,
     };
 
-    const activeSubscription = subData?.data?.subscription;
-    const planFeatures = activeSubscription?.plan?.features || activeSubscription?.features;
-    const allowedRideTypes = planFeatures?.allowed_ride_types || [];
-    const planName = (activeSubscription?.plan?.name || activeSubscription?.plan?.plan_name || '').toLowerCase();
-
-    const isSubscribed = (type: string) => {
-        const typeMatch = allowedRideTypes.includes(type) || planFeatures?.[`${type.toLowerCase().replace('-', '')}_enabled`];
-        
-        // Secondary check based on plan tier names for safety
-        if (planName.includes('elite')) {
-            if (type === 'OUTSTATION' || type === 'OUTSTATION_ONE_WAY' || type === 'OUTSTATION_ROUND_TRIP' || type === 'ONE-WAY' || type === 'ONE_WAY') return true;
-        }
-        if (planName.includes('premium')) {
-            return true;
-        }
-        
-        return typeMatch;
-    };
-
-    const isOutstationEnabled = isSubscribed('OUTSTATION') || isSubscribed('OUTSTATION_ONE_WAY') || isSubscribed('OUTSTATION_ROUND_TRIP');
-    const isRoundTripEnabled = isSubscribed('ROUND-TRIP') || isSubscribed('ROUND_TRIP');
-    const isOneWayEnabled = isSubscribed('ONE-WAY') || isSubscribed('ONE_WAY');
+    const isOutstationEnabled = true;
+    const isRoundTripEnabled = true;
+    const isOneWayEnabled = true;
 
     const [isBatteryOptimized, setIsBatteryOptimized] = React.useState(false);
 

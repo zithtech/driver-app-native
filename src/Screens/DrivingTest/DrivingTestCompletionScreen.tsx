@@ -8,10 +8,10 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import { useTranslation } from 'react-i18next';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import { useAppTheme } from '../../context/ThemeContext';
 import { Text } from '../../Components';
-import { DrivingTestResult_Nav } from '../../Navigations/navigations';
+import { OnboardingFinalStatus_Nav } from '../../Navigations/navigations';
 import {
   useCompleteDrivingTestSessionMutation,
   useUploadDrivingRecordingSegmentMutation,
@@ -21,12 +21,14 @@ import { documentApi } from '../../api/documentApi';
 import DualCameraService from '../../services/DualCameraService';
 import { setUser } from '../../redux/userSlice';
 import { storage } from '../../service/utils/storage';
+import { PENDING_DRIVING_TEST_COMPLETION_KEY, updateOnboardingGate } from '../../utils/onboardingNavigation';
 
 const DrivingTestCompletionScreen = ({ navigation, route }: any) => {
   const { theme, isDark } = useAppTheme();
   const fonts = theme.fonts as any;
   const { t } = useTranslation();
   const dispatch = useDispatch();
+  const user = useSelector((state: any) => state.userSlice?.user);
 
   const [uploadProgress, setUploadProgress] = useState(5);
   const [currentStage, setCurrentStage] = useState('Finalizing camera recordings...');
@@ -38,6 +40,8 @@ const DrivingTestCompletionScreen = ({ navigation, route }: any) => {
     front: false,
   });
 
+  const [resolvedParams, setResolvedParams] = useState<any>(() => route?.params || null);
+
   // Preserve upload progress across retries so already-uploaded tracks aren't re-uploaded
   const uploadedTracksRef = useRef<{ rear: boolean; front: boolean }>({ rear: false, front: false });
 
@@ -46,6 +50,19 @@ const DrivingTestCompletionScreen = ({ navigation, route }: any) => {
   const [getUploadUrl] = useGetDrivingRecordingUploadUrlMutation();
 
   useEffect(() => {
+    if (route?.params?.sessionId) {
+      setResolvedParams(route.params);
+      return;
+    }
+    storage.get(PENDING_DRIVING_TEST_COMPLETION_KEY).then((cached) => {
+      if (cached) {
+        setResolvedParams(cached);
+      }
+    });
+  }, [route?.params]);
+
+  useEffect(() => {
+    if (!resolvedParams) return;
     let isCancelled = false;
 
     const uploadSingleCamera = async (
@@ -99,15 +116,15 @@ const DrivingTestCompletionScreen = ({ navigation, route }: any) => {
 
     const runSubmission = async () => {
       setUploadError(null);
-      const activeSessionId = route.params?.sessionId;
-      const activeDriverId = route.params?.driverId || 'test_driver';
-      const elapsedSec = Math.max(1, Number(route.params?.elapsedSeconds || 60));
-      const durationMs = Number(route.params?.recordingDurationMs || elapsedSec * 1000);
+      const activeSessionId = resolvedParams?.sessionId;
+      const activeDriverId = resolvedParams?.driverId || 'test_driver';
+      const elapsedSec = Math.max(1, Number(resolvedParams?.elapsedSeconds || 60));
+      const durationMs = Number(resolvedParams?.recordingDurationMs || elapsedSec * 1000);
 
-      const rearVideoPath: string | null = route.params?.rearVideoPath || null;
-      const rearFileSizeBytes: number = Number(route.params?.rearFileSizeBytes || 0);
-      const frontVideoPath: string | null = route.params?.frontVideoPath || route.params?.recordedVideoPath || null;
-      const frontFileSizeBytes: number = Number(route.params?.frontFileSizeBytes || 0);
+      const rearVideoPath: string | null = resolvedParams?.rearVideoPath || null;
+      const rearFileSizeBytes: number = Number(resolvedParams?.rearFileSizeBytes || 0);
+      const frontVideoPath: string | null = resolvedParams?.frontVideoPath || resolvedParams?.recordedVideoPath || null;
+      const frontFileSizeBytes: number = Number(resolvedParams?.frontFileSizeBytes || 0);
 
       try {
         if (activeSessionId) {
@@ -208,8 +225,8 @@ const DrivingTestCompletionScreen = ({ navigation, route }: any) => {
             driverId: activeDriverId,
             totalDurationSeconds: elapsedSec,
             totalDistanceMeters: 4500,
-            checkpointsCompleted: route.params?.checkpointsCompleted || [],
-            eventsSummary: route.params?.events || [],
+            checkpointsCompleted: resolvedParams?.checkpointsCompleted || [],
+            eventsSummary: resolvedParams?.events || [],
           }).unwrap();
 
           if (res?.driveScore !== undefined) {
@@ -233,16 +250,23 @@ const DrivingTestCompletionScreen = ({ navigation, route }: any) => {
           timestamp: Date.now(),
         });
         await storage.remove('ACTIVE_DRIVING_TEST_SESSION');
+        await storage.remove(PENDING_DRIVING_TEST_COMPLETION_KEY);
+
+        // Persist driving test completion to local gate
+        const dId = activeDriverId || route?.params?.driverId || user?.driverId || '';
+        if (dId) {
+          updateOnboardingGate(dId, { drivingTestCompleted: true });
+        }
 
         const nextStatus =
           finalVerdict === 'RETEST_REQUIRED'
             ? 'DRIVING_TEST_RETEST_REQUIRED'
             : 'DRIVING_TEST_PENDING_APPROVAL';
-        dispatch(setUser({ onboarding_status: nextStatus }));
 
         setTimeout(() => {
           if (!isCancelled) {
-            navigation.replace(DrivingTestResult_Nav, {
+            dispatch(setUser({ onboarding_status: nextStatus }));
+            navigation.replace(OnboardingFinalStatus_Nav, {
               sessionId: activeSessionId,
               score: finalScore,
               verdict: finalVerdict,
@@ -268,10 +292,10 @@ const DrivingTestCompletionScreen = ({ navigation, route }: any) => {
     return () => {
       isCancelled = true;
     };
-  }, [navigation, route.params, retryCount]);
+  }, [navigation, resolvedParams, retryCount]);
 
-  const hasRear = Boolean(route.params?.rearVideoPath);
-  const hasFront = Boolean(route.params?.frontVideoPath || route.params?.recordedVideoPath);
+  const hasRear = Boolean(resolvedParams?.rearVideoPath);
+  const hasFront = Boolean(resolvedParams?.frontVideoPath || resolvedParams?.recordedVideoPath);
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.colors.background }]}>

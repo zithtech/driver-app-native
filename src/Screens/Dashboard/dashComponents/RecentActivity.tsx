@@ -14,7 +14,7 @@ interface RecentActivityItem {
     timeAgo: string;
     amount: string;
     status: string;
-    type?: 'ride' | 'wallet' | 'subscription'; // Add type property
+    type?: 'ride' | 'wallet' | 'wallet_credit' | 'wallet_debit';
 }
 
 interface RecentActivityProps {
@@ -40,14 +40,14 @@ const RecentActivity: React.FC<RecentActivityProps> = ({ items }) => {
                 let iconColor = isDark ? '#FBBF24' : '#F59E0B'; // default yellow
                 let iconBg = isDark ? '#064e3b' : '#F0FDF4';
 
-                if (item.type === 'wallet') {
+                if (item.type === 'wallet' || item.type === 'wallet_credit') {
                     iconName = 'wallet';
                     iconColor = isDark ? '#34D399' : '#10B981'; // Green
                     iconBg = isDark ? '#064e3b' : '#ECFDF5';
-                } else if (item.type === 'subscription') {
-                    iconName = 'card';
-                    iconColor = isDark ? '#8B5CF6' : '#6366F1'; // Purple/Indigo
-                    iconBg = isDark ? '#312e81' : '#EEF2FF';
+                } else if (item.type === 'wallet_debit') {
+                    iconName = 'wallet-outline';
+                    iconColor = isDark ? '#F87171' : '#EF4444';
+                    iconBg = isDark ? '#450a0a' : '#FEF2F2';
                 } else {
                     // Ride logic
                     iconName = item.status === 'completed' ? 'checkmark-circle' : item.status === 'cancelled' ? 'close-circle' : 'time';

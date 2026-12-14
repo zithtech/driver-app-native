@@ -34,7 +34,7 @@ import { hS as s, vS as vs, mS as ms } from '../../lib/scale';
 import RideSkeleton from './components/RideSkeleton';
 import { setMyAcceptedRideId, setCurrentRide, Ride } from '../../redux/rideSlice';
 import { useGetIncomingTripsQuery, useAcceptTripMutation, useCancelTripMutation, useLazyGetTripByIdQuery, useSkipTripMutation, useArrivingTripMutation } from '../../service/driverApi';
-import { useGetMySubscriptionQuery } from '../../service/userApi';
+import { useRideWallet } from '../../hooks/useRideWallet';
 import { scheduledRideService } from '../../services/scheduledRideService';
 import socketService from '../../service/socketService';
 
@@ -70,7 +70,7 @@ const ScheduledRidesScreen = () => {
   const { data: rawTrips, isLoading: isTripsLoading, refetch: refetchTrips } = useGetIncomingTripsQuery('SCHEDULED', {
     pollingInterval: 10000, // Always poll for scheduled rides
   });
-  const { data: subData } = useGetMySubscriptionQuery();
+  const { ensureRideEligibility } = useRideWallet();
   const [acceptTripMutation] = useAcceptTripMutation();
   const [cancelTripMutation] = useCancelTripMutation();
   const [getTripById] = useLazyGetTripByIdQuery();
@@ -294,10 +294,6 @@ const ScheduledRidesScreen = () => {
   /* ================= FILTERING & SORTING ================= */
 
   const baseEligibleRides = useMemo(() => {
-    const subscription = subData?.data?.subscription || user?.subscription || user?.subscription_details;
-    const billingCycle = subscription?.billing_cycle;
-    const planName = (subscription?.plan?.name || subscription?.plan?.plan_name || subscription?.plan_name || '').toLowerCase();
-
     return rides.filter((ride) => {
       // Strictly include ONLY scheduled rides in this screen
       if (ride.booking_type !== 'SCHEDULED') { return false; }
@@ -306,10 +302,9 @@ const ScheduledRidesScreen = () => {
       const isMine = String(ride.trip_id) === String(myAcceptedRideId) || String(ride.driver_id) === String(user?.driverId || user?.id);
       if (isMine) return true;
 
-      // Plan-based restrictions removed: All drivers receive all scheduled rides
       return true;
     });
-  }, [rides, myAcceptedRideId, subData, user]);
+  }, [rides, myAcceptedRideId, user]);
 
   const filteredRides = useMemo(() => {
     let result = baseEligibleRides.filter((ride) => {
@@ -519,34 +514,9 @@ const ScheduledRidesScreen = () => {
     // Production Safety: Disable if already accepted, currently accepting, or success animation is playing
     if (acceptedRide || acceptingRideId || acceptedSuccessId) { return; }
 
-    // 1. Subscription Tier Check (Weekly/Monthly ONLY)
-    const subscription = subData?.data?.subscription || user?.subscription || user?.subscription_details;
-    const billingCycle = subscription?.billing_cycle; // 'week' | 'month' | 'day'
-
-    if (billingCycle === 'day' || !billingCycle) {
-      showAlert({
-        title: t('subscription_required'),
-        message: t('scheduled_rides_weekly_monthly_only'),
-        singleButton: true,
-        icon: 'lock-closed-outline',
-      });
+    // 1. Ride Wallet Balance Eligibility Check (never deducts on accept)
+    if (!ensureRideEligibility()) {
       return;
-    }
-
-    // 2. Expiry Guard (Ride time vs Expiry time)
-    const expiryDate = moment(subscription?.expiry_date);
-    const rideStartTime = moment(ride.scheduled_start_time || ride.startTime);
-
-    if (expiryDate.isValid() && rideStartTime.isValid()) {
-      if (rideStartTime.isAfter(expiryDate)) {
-        showAlert({
-          title: t('subscription_expiry_warning'),
-          message: t('subscription_expires_before_ride'),
-          singleButton: true,
-          icon: 'time-outline',
-        });
-        return;
-      }
     }
 
     if (checkOverlap(ride)) {
@@ -632,13 +602,26 @@ const ScheduledRidesScreen = () => {
         setSelectedRide(null);
         refetchTrips();
       } else {
-        showAlert({
-          title: t('error'),
-          message: error.data?.message || t('failed_to_accept_ride') || 'Failed to accept the ride.',
-          singleButton: true,
-          icon: 'alert-circle-outline',
-          isDestructive: true,
-        });
+        const errMsg = error.data?.message || t('failed_to_accept_ride') || 'Failed to accept the ride.';
+        if (errMsg.toLowerCase().includes('balance') || errMsg.toLowerCase().includes('wallet') || errMsg.toLowerCase().includes('recharge')) {
+          showAlert({
+            title: t('insufficient_wallet_balance_title', 'Insufficient Ride Balance'),
+            message: errMsg,
+            icon: 'wallet-outline',
+            singleButton: false,
+            confirmText: t('recharge_now', 'Recharge Now'),
+            cancelText: t('cancel', 'Cancel'),
+            onConfirm: () => navigation.navigate('RechargePlanScreen'),
+          });
+        } else {
+          showAlert({
+            title: t('error'),
+            message: errMsg,
+            singleButton: true,
+            icon: 'alert-circle-outline',
+            isDestructive: true,
+          });
+        }
       }
     } finally {
       setAcceptingRideId(null);

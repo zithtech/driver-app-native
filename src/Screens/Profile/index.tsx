@@ -244,10 +244,18 @@ const ProfileScreen = ({ navigation }: any) => {
           />
 
           <MenuItem
-            icon="pricetag-outline"
-            title={t('subscription_plan')}
-            subtitle="Manage your plan"
+            icon="flash-outline"
+            title={t('recharge_ride_wallet', 'Recharge Ride Wallet')}
+            subtitle="10x ride value • Never expires"
             onPress={() => navigation.navigate('RechargePlanScreen')}
+            isDark={isDark}
+          />
+
+          <MenuItem
+            icon="shield-checkmark-outline"
+            title={t('ride_wallet', 'Ride Wallet (10x)')}
+            subtitle="Ride balance & deduction ledger"
+            onPress={() => navigation.navigate('RideWalletScreen')}
             isDark={isDark}
           />
 

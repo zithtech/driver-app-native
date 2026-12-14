@@ -56,12 +56,12 @@ const getPopularTopics = (t: any) => [
     },
     {
         id: 4,
-        title: t('topic_subscription_plans', 'Subscription & Plans'),
-        subtitle: t('topic_subscription_subtitle', 'Plans, renewals and benefits'),
-        icon: 'star-outline',
-        color: '#8B5CF6',
-        bgColor: '#F5F3FF',
-        category: 'Subscription',
+        title: t('topic_recharge_wallet', 'Recharge & Ride Wallet'),
+        subtitle: t('topic_recharge_subtitle', '10x ride value, recharges & deductions'),
+        icon: 'wallet-outline',
+        color: '#16A34A',
+        bgColor: '#ECFDF5',
+        category: 'Recharge',
     },
     {
         id: 5,

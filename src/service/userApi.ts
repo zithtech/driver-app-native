@@ -2,14 +2,14 @@ import { createApi } from '@reduxjs/toolkit/query/react';
 import { baseQueryWithReauth } from './baseQueryWithReauth';
 
 /* ================================================================
-   userApi — Auth · Subscriptions · Trips · S3
+   userApi — Auth · Trips · S3 · Wallet PIN · Promos
    Base: /api  (set in baseQueryWithReauth)
    ================================================================ */
 
 export const userApi = createApi({
   reducerPath: 'userApi',
   baseQuery: baseQueryWithReauth,
-  tagTypes: ['Profile', 'Subscription', 'Trips'],
+  tagTypes: ['Profile', 'Trips'],
 
   endpoints: (builder) => ({
 
@@ -55,24 +55,7 @@ export const userApi = createApi({
       }),
     }),
 
-    /* ─────────── SUBSCRIPTIONS (/subscriptions) ─────────── */
-
-    createSubscriptionOrder: builder.mutation<any, { plan_id: number; billing_cycle: 'day' | 'week' | 'month'; promo_code?: string; use_reward_balance?: boolean }>({
-      query: (body) => ({
-        url: '/subscriptions/create-order',
-        method: 'POST',
-        body,
-      }),
-    }),
-
-    buySubscriptionWithWallet: builder.mutation<any, { plan_id: number; billing_cycle: 'day' | 'week' | 'month'; promo_code?: string; pin?: string }>({
-      query: (body) => ({
-        url: '/subscriptions/buy-with-wallet',
-        method: 'POST',
-        body,
-      }),
-      invalidatesTags: ['Subscription', 'Profile'],
-    }),
+    /* ─────────── WALLET PIN (/drivers/wallet) ─────────── */
 
     setupWalletPin: builder.mutation<any, { id: string; pin: string }>({
       query: (body) => ({
@@ -81,61 +64,6 @@ export const userApi = createApi({
         body: { pin: body.pin },
       }),
       invalidatesTags: ['Profile'],
-    }),
-
-    verifySubscriptionPayment: builder.mutation<any, { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }>({
-      query: (body) => ({
-        url: '/subscriptions/verify-payment',
-        method: 'POST',
-        body,
-      }),
-      invalidatesTags: ['Subscription', 'Profile'],
-    }),
-
-    // Auto-Subscription (Razorpay Subscriptions API)
-    createAutoSubscription: builder.mutation<any, { plan_id: number; billing_cycle: 'day' | 'week' | 'month'; promo_code?: string }>({
-      query: (body) => ({
-        url: '/subscriptions/auto-subscribe',
-        method: 'POST',
-        body,
-      }),
-    }),
-
-    verifyAutoSubscriptionPayment: builder.mutation<any, { razorpay_subscription_id: string; razorpay_payment_id: string; razorpay_signature: string }>({
-      query: (body) => ({
-        url: '/subscriptions/verify-subscription',
-        method: 'POST',
-        body,
-      }),
-      invalidatesTags: ['Subscription', 'Profile'],
-    }),
-
-    previewPlanChange: builder.query<any, { plan_id: number; billing_cycle: string }>({
-      query: ({ plan_id, billing_cycle }) => `/subscriptions/preview-plan-change?plan_id=${plan_id}&billing_cycle=${billing_cycle}`,
-    }),
-
-    toggleAutoRenew: builder.mutation<any, { auto_renew: boolean }>({
-      query: (body) => ({
-        url: '/subscriptions/auto-renew',
-        method: 'PATCH',
-        body,
-      }),
-      invalidatesTags: ['Subscription'],
-    }),
-
-    getMySubscription: builder.query<any, void>({
-      query: () => '/subscriptions/my-subscription',
-      providesTags: ['Subscription'],
-    }),
-
-    getSubscriptionPlans: builder.query<any, void>({
-      query: () => '/subscriptions',
-      providesTags: ['Subscription'],
-    }),
-
-    getSubscriptionHistory: builder.query<any, void>({
-      query: () => '/subscriptions/history',
-      providesTags: ['Subscription'],
     }),
 
     /* ─────────── PROMOS (/promos) ─────────── */
@@ -184,22 +112,6 @@ export const userApi = createApi({
 
     /* ─────────── PAYMENTS (/payment) ─────────── */
 
-    createPaymentOrder: builder.mutation<any, { plan_id: number; billing_cycle: 'day' | 'week' | 'month'; promo_code?: string }>({
-      query: (body) => ({
-        url: '/payment/create-order',
-        method: 'POST',
-        body,
-      }),
-    }),
-
-    verifyPayment: builder.mutation<any, { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }>({
-      query: (body) => ({
-        url: '/payment/verify-payment',
-        method: 'POST',
-        body,
-      }),
-    }),
-
     createGenericOrder: builder.mutation<any, { amount: number }>({
       query: (body) => ({
         url: '/payment/generic-order',
@@ -221,22 +133,8 @@ export const {
   // S3
   useGetPresignedUrlMutation,
 
-  // Subscriptions
-  useCreateSubscriptionOrderMutation,
-  useBuySubscriptionWithWalletMutation,
+  // Wallet PIN
   useSetupWalletPinMutation,
-  useVerifySubscriptionPaymentMutation,
-  useCreateAutoSubscriptionMutation,
-  useVerifyAutoSubscriptionPaymentMutation,
-  usePreviewPlanChangeQuery,
-  useLazyPreviewPlanChangeQuery,
-  useToggleAutoRenewMutation,
-  useGetMySubscriptionQuery,
-  useLazyGetMySubscriptionQuery,
-  useGetSubscriptionPlansQuery,
-  useLazyGetSubscriptionPlansQuery,
-  useGetSubscriptionHistoryQuery,
-  useLazyGetSubscriptionHistoryQuery,
 
   // Promos
   useValidatePromoMutation,
@@ -252,7 +150,5 @@ export const {
   useUpdateTripMutation,
 
   // Payments
-  useCreatePaymentOrderMutation,
-  useVerifyPaymentMutation,
   useCreateGenericOrderMutation,
 } = userApi;

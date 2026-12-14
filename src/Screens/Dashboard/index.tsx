@@ -31,16 +31,15 @@ import { hS as s, vS as vs, mS as ms } from '../../lib/scale';
 import { Text } from '../../Components';
 import { RootState } from '../../redux/store';
 import { setOnlineStatus, setDriverStatus, setUser } from '../../redux/userSlice';
-// import { useSubscription } from '../../hooks/useSubscription';
 import { useAppTheme } from '../../context/ThemeContext';
 import { useRideFeed, RideItem } from '../../hooks/useRideFeed';
 import { useDashboardMap } from '../../hooks/useDashboardMap';
 import { useLocationTracker } from '../../hooks/useLocationTracker';
-import { useGetMySubscriptionQuery, useGetSubscriptionHistoryQuery } from '../../service/userApi';
 import {
   useGetEarningsSummaryQuery as useGetDriverEarningsSummaryQuery,
-  useGetWalletBalanceQuery,
+  useGetRideWalletSummaryQuery,
   useGetEarningsTransactionsQuery,
+  useGetRideWalletTransactionsQuery,
   useGetWalletTransactionsQuery,
   useGetRideActivityQuery,
   useGetDriverPerformanceQuery,
@@ -53,6 +52,11 @@ import {
   useUpdateDriverMutation,
   useSaveFcmTokenMutation,
 } from '../../service/driverApi';
+import {
+  normalizeWalletSummary,
+  normalizeWalletTransactions,
+  formatINR,
+} from '../../utils/walletUtils';
 
 import { getFCMToken } from '../../services/notificationService';
 
@@ -82,6 +86,7 @@ import AppStatusBar from '../../Components/AppStatusBar';
 import { setLastTripRating, setCurrentRide } from '../../redux/rideSlice';
 import axiosInstance from '../../api/axiosInstance';
 import { FloatingOverlayService } from '../../service/floatingOverlayService';
+import { getOnboardingStageRoute, isOnboardingCompleted } from '../../utils/onboardingNavigation';
 // Use RideItem from the hook
 // Use RideItem from the hook, but for now we keep the local type for compatibility if needed.
 // Actually, let's just use it implicitly.
@@ -104,26 +109,18 @@ const DriverDashboard = () => {
   const dispatch = useDispatch();
 
   // ── VERIFICATION GUARD ──
-  // Redirect unapproved drivers back to DocumentScreen
-  const APPROVED_STATUSES = ['DOCUMENTS_APPROVED', 'DOCUMENTS_VERIFIED', 'ONBOARDING_COMPLETED', 'SUBSCRIPTION_ACTIVE', 'ACTIVE'];
+  // Redirect unapproved drivers back to their exact onboarding stage screen
   useEffect(() => {
-    const status = user?.onboarding_status;
-    const accountStatus = user?.status;
-    const kycStatus = user?.kyc_status;
-    const kycStatusStr = typeof kycStatus === 'object' ? kycStatus?.overallStatus : kycStatus;
-
-    const isApproved =
-      (status && APPROVED_STATUSES.includes(status)) ||
-      accountStatus === 'active' ||
-      kycStatusStr === 'verified';
-
-    if (user && !isApproved) {
-      navigation.reset({
-        index: 0,
-        routes: [{ name: 'DocumentScreen' }],
-      });
+    if (user && !isOnboardingCompleted(user)) {
+      const targetScreen = getOnboardingStageRoute(user);
+      if (targetScreen !== 'DashboardScreen') {
+        navigation.reset({
+          index: 0,
+          routes: [{ name: targetScreen }],
+        });
+      }
     }
-  }, [user?.onboarding_status, user?.status, user?.kyc_status, navigation]);
+  }, [user, navigation]);
 
   const [goOnline] = useGoOnlineMutation();
   const [goOffline] = useGoOfflineMutation();
@@ -133,7 +130,6 @@ const DriverDashboard = () => {
   const [saveFcmToken] = useSaveFcmTokenMutation();
 
   // ── BACKEND DATA ──
-  const { data: subData, isLoading: isSubLoading, refetch: refetchSub } = useGetMySubscriptionQuery();
   const getLocalDateString = (d: Date = new Date()) => {
     const year = d.getFullYear();
     const month = String(d.getMonth() + 1).padStart(2, '0');
@@ -147,14 +143,18 @@ const DriverDashboard = () => {
   );
   const earningsSummary = earningsResult;
 
-  const { data: walletBalanceResult, refetch: refetchWallet } = useGetWalletBalanceQuery(user?.driverId || '', { skip: !user?.driverId });
+  const { data: walletSummaryResult, isLoading: isWalletLoading, refetch: refetchWallet } = useGetRideWalletSummaryQuery(user?.driverId || '', { skip: !user?.driverId });
+  const walletSummary = useMemo(() => normalizeWalletSummary(walletSummaryResult), [walletSummaryResult]);
+
+  const { data: rideWalletTransactionsData, refetch: refetchRideWalletTrans } = useGetRideWalletTransactionsQuery(
+    { limit: 5 },
+    { skip: !user?.driverId }
+  );
 
   const { data: walletTransactionsData, refetch: refetchWalletTrans } = useGetWalletTransactionsQuery(
     { driverId: user?.driverId || '', limit: 5 },
     { skip: !user?.driverId }
   );
-
-  const { data: subHistoryData, refetch: refetchSubHistory } = useGetSubscriptionHistoryQuery(undefined, { skip: !user?.driverId });
 
   const { data: recentActivityData, isFetching: isActivityFetching, refetch: refetchRecentActivity } = useGetRideActivityQuery(
     { driverId: user?.driverId || '', limit: 5, from: todayStr, to: todayStr },
@@ -179,14 +179,14 @@ const DriverDashboard = () => {
       if (user?.driverId) {
         refetchEarnings();
         refetchWallet();
+        refetchRideWalletTrans();
         refetchWalletTrans();
-        refetchSubHistory();
         refetchRecentActivity();
         refetchTodayRides();
         refetchPerformance();
         refetchTodayOverview();
       }
-    }, [user?.driverId, refetchEarnings, refetchWallet, refetchWalletTrans, refetchSubHistory, refetchRecentActivity, refetchTodayRides, refetchPerformance, refetchTodayOverview])
+    }, [user?.driverId, refetchEarnings, refetchWallet, refetchRideWalletTrans, refetchWalletTrans, refetchRecentActivity, refetchTodayRides, refetchPerformance, refetchTodayOverview])
   );
 
   // 📈 All-time Ride Activity for Rating Calculation
@@ -349,8 +349,24 @@ const DriverDashboard = () => {
     }
 
     if (!isOnline) {
-      if (!subData?.data?.subscription) {
-        navigation.navigate('SubscriptionRequiredScreen');
+      if (walletSummary.available_balance < walletSummary.min_required_balance) {
+        showAlert(
+          t('insufficient_wallet_balance_title', 'Insufficient Ride Balance'),
+          t(
+            'insufficient_wallet_balance_msg',
+            `Your available ride balance (${formatINR(walletSummary.available_balance)}) is insufficient to go online. Recharge now to get 10x ride value.`
+          ),
+          {
+            icon: 'wallet-outline',
+            singleButton: false,
+            confirmText: t('recharge_now', 'Recharge Now'),
+            cancelText: t('cancel', 'Cancel'),
+            onConfirm: () => {
+              setAlertModalVisible(false);
+              navigation.navigate('RechargePlanScreen');
+            },
+          }
+        );
         return;
       }
 
@@ -400,7 +416,25 @@ const DriverDashboard = () => {
             showAlert('Upcoming Ride', `You have a scheduled ride starting soon at ${res.upcomingRide.pickup_address}`, { icon: 'calendar-outline' });
           }
         } catch (e: any) {
-          showAlert('Error', e?.data?.message || 'Failed to go online', { icon: 'alert-circle-outline', isDestructive: true });
+          const msg = e?.data?.message || 'Failed to go online';
+          if (msg.toLowerCase().includes('balance') || msg.toLowerCase().includes('wallet') || msg.toLowerCase().includes('recharge')) {
+            showAlert(
+              t('insufficient_wallet_balance_title', 'Insufficient Ride Balance'),
+              msg,
+              {
+                icon: 'wallet-outline',
+                singleButton: false,
+                confirmText: t('recharge_now', 'Recharge Now'),
+                cancelText: t('cancel', 'Cancel'),
+                onConfirm: () => {
+                  setAlertModalVisible(false);
+                  navigation.navigate('RechargePlanScreen');
+                },
+              }
+            );
+          } else {
+            showAlert('Error', msg, { icon: 'alert-circle-outline', isDestructive: true });
+          }
         }
       };
 
@@ -453,7 +487,7 @@ const DriverDashboard = () => {
         showAlert(t('error') || 'Error', errorMessage, { icon: 'alert-circle-outline', isDestructive: true });
       }
     }
-  }, [user?.driverId, isOnline, subData, currentRide, dispatch, goOnline, goOffline, showAlert, t]);
+  }, [user?.driverId, isOnline, walletSummary.available_balance, walletSummary.min_required_balance, currentRide, dispatch, goOnline, goOffline, showAlert, navigation, saveFcmToken, t]);
 
   useEffect(() => {
     const subscription = DeviceEventEmitter.addListener('executeOfflineToggle', () => {
@@ -582,10 +616,10 @@ const DriverDashboard = () => {
   }, [isOnline, timerPulseAnim]);
 
   useEffect(() => {
-    if (subData || earningsSummary || walletBalanceResult || recentActivityData || walletTransactionsData || subHistoryData) {
+    if (earningsSummary || walletSummaryResult || recentActivityData || rideWalletTransactionsData || walletTransactionsData) {
       setLoading(false);
     }
-  }, [subData, earningsSummary, walletBalanceResult, recentActivityData, walletTransactionsData, subHistoryData]);
+  }, [earningsSummary, walletSummaryResult, recentActivityData, rideWalletTransactionsData, walletTransactionsData]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -593,24 +627,22 @@ const DriverDashboard = () => {
     }, 5000);
 
     const allLoaded =
-      !isSubLoading &&
-      (!user?.driverId || (!isEarningsLoading && !isActivityFetching));
+      (!user?.driverId || (!isWalletLoading && !isEarningsLoading && !isActivityFetching));
 
     if (allLoaded) {
       setLoading(false);
     }
 
     return () => clearTimeout(timer);
-  }, [isSubLoading, isEarningsLoading, isActivityFetching, user?.driverId]);
+  }, [isWalletLoading, isEarningsLoading, isActivityFetching, user?.driverId]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     await Promise.all([
-      refetchSub(),
       refetchEarnings(),
       refetchWallet(),
+      refetchRideWalletTrans(),
       refetchWalletTrans(),
-      refetchSubHistory(),
       refetchRecentActivity(),
       refetchTodayRides(),
       refetchPerformance(),
@@ -618,7 +650,7 @@ const DriverDashboard = () => {
       refetchScheduled(),
     ]);
     setRefreshing(false);
-  }, [refetchSub, refetchEarnings, refetchWallet, refetchWalletTrans, refetchSubHistory, refetchRecentActivity, refetchTodayRides, refetchPerformance, refetchTodayOverview, refetchScheduled]);
+  }, [refetchEarnings, refetchWallet, refetchRideWalletTrans, refetchWalletTrans, refetchRecentActivity, refetchTodayRides, refetchPerformance, refetchTodayOverview, refetchScheduled]);
 
   const displayRating = useMemo(() => {
     if (allHistoryResult?.data) {
@@ -657,11 +689,24 @@ const DriverDashboard = () => {
       }))];
     }
 
+    const normalizedRideWalletTx = normalizeWalletTransactions(rideWalletTransactionsData);
+    if (normalizedRideWalletTx.length > 0) {
+      combined = [...combined, ...normalizedRideWalletTx.map((tx) => ({
+        id: `ride-wallet-${tx.id}`,
+        type: tx.signed_amount >= 0 ? 'wallet_credit' : 'wallet_debit',
+        title: tx.title,
+        timestamp: tx.created_at,
+        timeAgo: tx.created_at ? new Date(tx.created_at).toLocaleDateString() : 'Recent',
+        amount: `${tx.signed_amount >= 0 ? '+' : '-'}${formatINR(tx.amount)}`,
+        status: tx.status.toLowerCase(),
+      }))];
+    }
+
     if (walletTransactionsData?.data && Array.isArray(walletTransactionsData.data)) {
       combined = [...combined, ...walletTransactionsData.data.filter((t: any) => t.type === 'credit' || t.type === 'recharge').map((t: any) => ({
         id: `wallet-${t.id}`,
         type: 'wallet',
-        title: t.description || 'Wallet Recharge',
+        title: t.description || 'Wallet Top-up',
         timestamp: t.created_at || new Date().toISOString(),
         timeAgo: t.created_at ? new Date(t.created_at).toLocaleDateString() : 'Recent',
         amount: `+₹${Math.abs(t.amount || 0)}`,
@@ -669,21 +714,9 @@ const DriverDashboard = () => {
       }))];
     }
 
-    if (subHistoryData?.data && Array.isArray(subHistoryData.data)) {
-      combined = [...combined, ...subHistoryData.data.map((t: any) => ({
-        id: `sub-${t.id}`,
-        type: 'subscription',
-        title: t.plan_name ? `${t.plan_name} Plan` : 'Subscription Plan',
-        timestamp: t.created_at || new Date().toISOString(),
-        timeAgo: t.created_at ? new Date(t.created_at).toLocaleDateString() : 'Recent',
-        amount: `-₹${Math.abs(t.amount || 0)}`,
-        status: t.status?.toLowerCase() || 'completed',
-      }))];
-    }
-
     combined.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
     return combined.slice(0, 5);
-  }, [recentActivityData, walletTransactionsData, subHistoryData]);
+  }, [recentActivityData, rideWalletTransactionsData, walletTransactionsData]);
 
   const mapRouteCoordinates = [] as { latitude: number; longitude: number }[];
 
@@ -704,7 +737,7 @@ const DriverDashboard = () => {
           profileImage={user?.profile_picture}
           onSettingsPress={() => setSettingsVisible(true)}
           onProfilePress={() => navigation.navigate('Profile')}
-          subscription={subData?.data?.subscription}
+          walletBalance={walletSummary.available_balance}
         />
       </View>
 
@@ -791,8 +824,8 @@ const DriverDashboard = () => {
         {/* ── ACTION CARDS ── */}
         <DashboardActionCards />
 
-        {/* ── SUBSCRIPTION CARD ── */}
-        <RechargeCard subscription={subData?.data?.subscription} />
+        {/* ── RIDE WALLET CARD ── */}
+        <RechargeCard walletSummary={walletSummary} />
 
         {/* ── RECENT ACTIVITY ── */}
         <RecentActivity items={combinedActivity} />
@@ -817,7 +850,25 @@ const DriverDashboard = () => {
                     refetchScheduled();
                     setShowConfirmModal(true);
                   } catch (e: any) {
-                    showAlert('Cannot Accept Ride', e?.data?.message || 'Failed to accept trip.', { icon: 'close-circle-outline', isDestructive: true });
+                    const errMsg = e?.data?.message || 'Failed to accept trip.';
+                    if (errMsg.toLowerCase().includes('balance') || errMsg.toLowerCase().includes('wallet') || errMsg.toLowerCase().includes('recharge')) {
+                      showAlert(
+                        t('insufficient_wallet_balance_title', 'Insufficient Ride Balance'),
+                        errMsg,
+                        {
+                          icon: 'wallet-outline',
+                          singleButton: false,
+                          confirmText: t('recharge_now', 'Recharge Now'),
+                          cancelText: t('cancel', 'Cancel'),
+                          onConfirm: () => {
+                            setAlertModalVisible(false);
+                            navigation.navigate('RechargePlanScreen');
+                          },
+                        }
+                      );
+                    } else {
+                      showAlert('Cannot Accept Ride', errMsg, { icon: 'close-circle-outline', isDestructive: true });
+                    }
                   }
                 };
 

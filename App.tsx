@@ -31,7 +31,9 @@ import { navigationRef, navigate } from './src/Navigations/navigationRef';
 import { ToastProvider } from './src/context/ToastContext';
 import { AlertProvider } from './src/context/AlertContext';
 import { Toast, AlertModal, ConnectionStatus } from './src/Components';
+import VideoKycIncomingCallBanner from './src/Components/VideoKycIncomingCallBanner';
 import { SocketProvider } from './src/Socket/SocketProvider';
+import { saveLastRoute } from './src/utils/onboardingNavigation';
 
 
 
@@ -99,17 +101,17 @@ const FCMInitializer = () => {
 
 const SocketInitializer = () => {
   const driverId = useSelector((state: RootState) => state.userSlice.user?.driverId);
-  const isOnline = useSelector((state: RootState) => state.userSlice.user?.isOnline);
+  const accessToken = useSelector((state: RootState) => state.userSlice.user?.accessToken);
 
   useEffect(() => {
-    if (driverId && isOnline) {
-      socketService.connect();
+    if (driverId && accessToken) {
+      socketService.connect(driverId, 'DRIVER');
 
       return () => {
         socketService.disconnect();
       };
     }
-  }, [driverId, isOnline]);
+  }, [driverId, accessToken]);
 
   return null;
 };
@@ -136,13 +138,20 @@ const AppContent = () => {
           ]}
         >
           <ConnectionStatus />
-          <NavigationContainer ref={navigationRef} theme={theme}>
+          <NavigationContainer
+            ref={navigationRef}
+            theme={theme}
+            onStateChange={(navState) => {
+              saveLastRoute(store.getState().userSlice.user, navState);
+            }}
+          >
             <BottomSheetModalProvider>
               <ToastProvider>
                 <AlertProvider>
                   <SocketProvider>
                     <RootProvider>
                        <RootNavigation />
+                      <VideoKycIncomingCallBanner />
                       <Toast />
                       <AlertModal />
                     </RootProvider>

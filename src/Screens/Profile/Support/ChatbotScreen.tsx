@@ -13,7 +13,7 @@ const TOPICS = [
     { id: 1, title: 'Payments & Earnings', subtitle: 'Payouts, earnings, invoices', icon: 'wallet-outline', color: '#3B82F6', bgColor: '#EFF6FF' },
     { id: 2, title: 'Trips & Bookings', subtitle: 'Ride issues, changes, cancellations', icon: 'car-outline', color: '#F59E0B', bgColor: '#FFFBEB' },
     { id: 3, title: 'Account & Documents', subtitle: 'KYC, documents, verification', icon: 'document-text-outline', color: '#10B981', bgColor: '#ECFDF5' },
-    { id: 4, title: 'Subscription & Plans', subtitle: 'Plans, renewals, benefits', icon: 'star-outline', color: '#8B5CF6', bgColor: '#F5F3FF' },
+    { id: 4, title: 'Recharge & Ride Wallet', subtitle: '10x ride value, recharges, deductions', icon: 'wallet-outline', color: '#16A34A', bgColor: '#ECFDF5' },
     { id: 5, title: 'Incentives & Bonuses', subtitle: 'Bonuses, offers, targets', icon: 'gift-outline', color: '#F59E0B', bgColor: '#FFFBEB' },
     { id: 6, title: 'Safety & Guidelines', subtitle: 'Safety tips, rules, guidelines', icon: 'shield-checkmark-outline', color: '#EF4444', bgColor: '#FEF2F2' },
 ];

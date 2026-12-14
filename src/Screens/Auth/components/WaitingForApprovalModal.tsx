@@ -68,7 +68,7 @@ const HorizontalTimeline = ({ t, fonts, colors, isRejected, isDark, isTamil }: {
   const steps = [
     { key: 'docs_upload', label: 'Document Upload', icon: 'cloud-done-outline', completed: true, active: false },
     { key: 'under_review', label: 'Under Review', icon: isRejected ? 'close' : 'search-outline', completed: false, active: true, error: isRejected },
-    { key: 'start_earning', label: 'Start Earning', icon: 'car-outline', completed: false, active: false },
+    { key: 'video_kyc', label: 'Video KYC', icon: 'videocam-outline', completed: false, active: false },
   ];
 
   return (
@@ -297,33 +297,6 @@ const WaitingForApprovalModal: React.FC<WaitingForApprovalModalProps> = ({
           </View>
 
           <AutoSwipeVerificationInfo fonts={fonts} isDark={isDark} theme={theme} />
-
-          {/* VIDEO KYC CTA — Available when status is 'review' */}
-          {status === 'review' && onRequestVideoKyc && (
-            <Animated.View entering={FadeInDown.duration(800).delay(250)} style={[styles.videoKycCard, { backgroundColor: theme.colors.card }]}>
-              <View style={[styles.videoKycIconWrapper, { backgroundColor: '#10B981' }]}>
-                <Ionicons name="videocam" size={24} color="#FFF" />
-              </View>
-              <View style={styles.videoKycTextContent}>
-                <Text style={[fonts.bold, styles.videoKycTitle, { color: theme.colors.text, fontSize: isTamil ? 13 : 15 }]} numberOfLines={1} adjustsFontSizeToFit>
-                  {t('request_video_kyc', 'Instant Video Verification')}
-                </Text>
-                <Text style={[styles.videoKycSubtitle, { color: isDark ? '#9CA3AF' : '#6B7280', fontSize: isTamil ? 10 : 12 }]} numberOfLines={2} adjustsFontSizeToFit>
-                  {t('video_kyc_subtitle', 'Get verified in minutes — no more waiting!')}
-                </Text>
-              </View>
-              <TouchableOpacity
-                style={[styles.videoKycBtn, { backgroundColor: '#10B981' }]}
-                onPress={onRequestVideoKyc}
-                activeOpacity={0.8}
-              >
-                <Text style={[fonts.bold, styles.videoKycBtnText, { color: '#FFF', fontSize: isTamil ? 11 : 13 }]} numberOfLines={1} adjustsFontSizeToFit>
-                  {t('start', 'Start')}
-                </Text>
-                <Ionicons name="arrow-forward" size={14} color="#FFF" style={{ marginLeft: 2 }} />
-              </TouchableOpacity>
-            </Animated.View>
-          )}
 
           <Animated.View entering={FadeInDown.duration(800).delay(300)} style={[styles.supportCard, { backgroundColor: theme.colors.card }]}>
             <View style={[styles.supportIconWrapper, { backgroundColor: theme.colors.primary }]}>
