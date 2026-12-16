@@ -270,7 +270,7 @@ const OnboardingFinalStatusScreen = ({ navigation, route }: any) => {
             <Ionicons name="checkmark-circle" size={22} color="#10B981" />
           </View>
           <View style={styles.stageContent}>
-            <Text style={[fonts.bold, styles.stageName, { color: theme.colors.text }]}>Stage 5: Practical Driving Test</Text>
+            <Text style={[fonts.bold, styles.stageName, { color: theme.colors.text }]}>Stage 5: Empty Ground Driving Test</Text>
             <Text style={[styles.stageStatus, { color: '#10B981' }]}>
               {driveScore !== null ? `Drive Score: ${driveScore} / 100 • View Report` : 'Assessment Submitted • View Report'}
             </Text>

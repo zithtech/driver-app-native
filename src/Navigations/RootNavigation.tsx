@@ -45,6 +45,8 @@ import {
   VideoKYCCall_Nav,
   DrivingTestIntro_Nav,
   DeviceCompatibilityCheck_Nav,
+  NearbyGroundSelection_Nav,
+  MountCalibration_Nav,
   LiveDrivingTest_Nav,
   DrivingTestCompletion_Nav,
   DrivingTestResult_Nav,
@@ -122,6 +124,8 @@ import VideoKYCWaitingScreen from '../Screens/Auth/VideoKYCWaitingScreen';
 import VideoKYCCallScreen from '../Screens/Auth/VideoKYCCallScreen';
 import DrivingTestIntroScreen from '../Screens/DrivingTest/DrivingTestIntroScreen';
 import DeviceCompatibilityCheckScreen from '../Screens/DrivingTest/DeviceCompatibilityCheckScreen';
+import NearbyGroundSelectionScreen from '../Screens/DrivingTest/NearbyGroundSelectionScreen';
+import MountCalibrationScreen from '../Screens/DrivingTest/MountCalibrationScreen';
 import LiveDrivingTestScreen from '../Screens/DrivingTest/LiveDrivingTestScreen';
 import DrivingTestCompletionScreen from '../Screens/DrivingTest/DrivingTestCompletionScreen';
 import DrivingTestResultScreen from '../Screens/DrivingTest/DrivingTestResultScreen';
@@ -390,6 +394,8 @@ const RootNavigation = () => {
     const DRIVING_TEST_ACTIVE_SCREENS = [
       DrivingTestIntro_Nav,
       DeviceCompatibilityCheck_Nav,
+      NearbyGroundSelection_Nav,
+      MountCalibration_Nav,
       LiveDrivingTest_Nav,
       DrivingTestCompletion_Nav,
       DrivingTestResult_Nav,
@@ -414,6 +420,8 @@ const RootNavigation = () => {
         VideoKYCCall_Nav,
         DrivingTestIntro_Nav,
         DeviceCompatibilityCheck_Nav,
+        NearbyGroundSelection_Nav,
+        MountCalibration_Nav,
         LiveDrivingTest_Nav,
         DrivingTestCompletion_Nav,
       ];
@@ -483,6 +491,8 @@ const RootNavigation = () => {
         OnboardingFinalStatus_Nav,
         DrivingTestResult_Nav,
         DeviceCompatibilityCheck_Nav,
+        NearbyGroundSelection_Nav,
+        MountCalibration_Nav,
         LiveDrivingTest_Nav,
         DrivingTestCompletion_Nav,
         ...SUPPORT_SCREENS,
@@ -697,6 +707,8 @@ const RootNavigation = () => {
           {/* -------- GUIDED VIDEO DRIVING TEST -------- */}
           <Stack.Screen name={DrivingTestIntro_Nav} component={DrivingTestIntroScreen} options={{ headerShown: false }} />
           <Stack.Screen name={DeviceCompatibilityCheck_Nav} component={DeviceCompatibilityCheckScreen} options={{ headerShown: false }} />
+          <Stack.Screen name={NearbyGroundSelection_Nav} component={NearbyGroundSelectionScreen} options={{ headerShown: false }} />
+          <Stack.Screen name={MountCalibration_Nav} component={MountCalibrationScreen} options={{ headerShown: false, gestureEnabled: false }} />
           <Stack.Screen name={LiveDrivingTest_Nav} component={LiveDrivingTestScreen} options={{ headerShown: false, gestureEnabled: false }} />
           <Stack.Screen name={DrivingTestCompletion_Nav} component={DrivingTestCompletionScreen} options={{ headerShown: false, gestureEnabled: false }} />
           <Stack.Screen name={DrivingTestResult_Nav} component={DrivingTestResultScreen} options={{ headerShown: false }} />

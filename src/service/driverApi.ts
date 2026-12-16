@@ -248,6 +248,18 @@ export const driverApi = createApi({
       providesTags: ['DrivingTest', 'Driver'],
     }),
 
+    // Fetch Nearby Verified Empty Grounds for Driving Test
+    getNearbyDrivingGrounds: builder.query<
+      any,
+      { lat: number; lng: number; radiusKm?: number }
+    >({
+      query: ({ lat, lng, radiusKm = 15 }) => ({
+        url: `/driving-test/grounds/nearby?lat=${lat}&lng=${lng}&radiusKm=${radiusKm}`,
+        method: 'GET',
+      }),
+      providesTags: ['DrivingTest'],
+    }),
+
     // Fetch Assigned Driving Test Route with Checkpoints & Voice Instructions
     getDrivingTestRoute: builder.query<any, { driverId: string }>({
       query: ({ driverId }) => ({
@@ -260,9 +272,28 @@ export const driverApi = createApi({
     // Start Driving Test Session
     startDrivingTestSession: builder.mutation<any, {
       driverId: string;
-      routeId: string;
+      routeId?: string;
+      testMode?: 'EMPTY_GROUND' | 'ROAD_ROUTE';
       deviceModel: string;
       simultaneousCameraSupported: boolean;
+      groundInfo?: {
+        source: 'VERIFIED' | 'PLACES' | 'CUSTOM_PINNED';
+        groundId?: string;
+        name: string;
+        centerLat: number;
+        centerLng: number;
+        radiusMeters: number;
+        headingDeg: number;
+        footprintWidthM: number;
+        footprintLengthM: number;
+        conesUsed: boolean;
+      };
+      mountCalibration?: {
+        pitchDeg: number;
+        rollDeg: number;
+        calibratedAt: number;
+      };
+      checkpoints?: any[];
     }>({
       query: (body) => ({
         url: '/driving-test/start',
@@ -339,6 +370,9 @@ export const driverApi = createApi({
       totalDistanceMeters: number;
       checkpointsCompleted: any;
       eventsSummary: any;
+      testMode?: 'EMPTY_GROUND' | 'ROAD_ROUTE';
+      conesUsed?: boolean;
+      groundMetadata?: any;
     }>({
       query: (body) => ({
         url: '/driving-test/complete',
@@ -872,6 +906,8 @@ export const {
   // Guided Video Driving Test
   useGetDrivingTestEligibilityQuery,
   useLazyGetDrivingTestEligibilityQuery,
+  useGetNearbyDrivingGroundsQuery,
+  useLazyGetNearbyDrivingGroundsQuery,
   useGetDrivingTestRouteQuery,
   useLazyGetDrivingTestRouteQuery,
   useStartDrivingTestSessionMutation,

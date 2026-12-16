@@ -8,10 +8,13 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.SurfaceTexture
 import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.camera2.*
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
+import android.location.Location
 import android.location.LocationManager
 import android.media.MediaRecorder
 import android.os.*
@@ -29,6 +32,8 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.sqrt
 
 class DualCameraModule(reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext),
@@ -63,6 +68,21 @@ class DualCameraModule(reactContext: ReactApplicationContext) :
     @Volatile
     private var isConcurrentModeActive = false
 
+    private var imuSensorManager: SensorManager? = null
+    private var imuListener: SensorEventListener? = null
+
+    @Volatile
+    private var isImuMonitoring = false
+
+    private val lastAccel = FloatArray(3)
+    private val lastGyro = FloatArray(3)
+
+    @Volatile
+    private var hasAccelSample = false
+
+    @Volatile
+    private var lastImuEmitMs = 0L
+
     init {
         reactContext.addLifecycleEventListener(this)
     }
@@ -73,8 +93,192 @@ class DualCameraModule(reactContext: ReactApplicationContext) :
     override fun onHostPause() {}
 
     override fun onHostDestroy() {
+        stopImuInternal()
+        setKeepScreenAwakeInternal(false)
         workerExecutor.execute {
             releaseAllInternal(deleteFiles = false)
+        }
+    }
+
+    @ReactMethod
+    fun addListener(eventName: String?) {
+        // Required for React Native NativeEventEmitter compatibility
+    }
+
+    @ReactMethod
+    fun removeListeners(count: Int) {
+        // Required for React Native NativeEventEmitter compatibility
+    }
+
+    @ReactMethod
+    fun setKeepScreenAwake(enabled: Boolean, promise: Promise) {
+        setKeepScreenAwakeInternal(enabled)
+        promise.resolve(true)
+    }
+
+    private fun setKeepScreenAwakeInternal(enabled: Boolean) {
+        UiThreadUtil.runOnUiThread {
+            try {
+                val window = reactApplicationContext.currentActivity?.window ?: return@runOnUiThread
+                if (enabled) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            } catch (e: Throwable) {
+                Log.w(TAG, "setKeepScreenAwake error: ${e.message}")
+            }
+        }
+    }
+
+    @ReactMethod
+    fun startImuMonitoring(promise: Promise) {
+        try {
+            if (isImuMonitoring) {
+                promise.resolve(true)
+                return
+            }
+            val sensorManager =
+                reactApplicationContext.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+            val accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            val gyroSensor = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+
+            if (accelSensor == null && gyroSensor == null) {
+                promise.resolve(false)
+                return
+            }
+
+            val listener = object : SensorEventListener {
+                override fun onSensorChanged(event: SensorEvent) {
+                    when (event.sensor.type) {
+                        Sensor.TYPE_ACCELEROMETER -> {
+                            val alpha = 0.25f
+                            if (!hasAccelSample) {
+                                lastAccel[0] = event.values[0]
+                                lastAccel[1] = event.values[1]
+                                lastAccel[2] = event.values[2]
+                                hasAccelSample = true
+                            } else {
+                                lastAccel[0] += alpha * (event.values[0] - lastAccel[0])
+                                lastAccel[1] += alpha * (event.values[1] - lastAccel[1])
+                                lastAccel[2] += alpha * (event.values[2] - lastAccel[2])
+                            }
+                        }
+                        Sensor.TYPE_GYROSCOPE -> {
+                            lastGyro[0] = event.values[0]
+                            lastGyro[1] = event.values[1]
+                            lastGyro[2] = event.values[2]
+                        }
+                    }
+
+                    val nowMs = SystemClock.elapsedRealtime()
+                    if (hasAccelSample && nowMs - lastImuEmitMs >= 200L) {
+                        lastImuEmitMs = nowMs
+                        emitImuSample()
+                    }
+                }
+
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+            }
+
+            imuSensorManager = sensorManager
+            imuListener = listener
+            hasAccelSample = false
+            lastImuEmitMs = 0L
+
+            accelSensor?.let {
+                sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME)
+            }
+            gyroSensor?.let {
+                sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME)
+            }
+            isImuMonitoring = true
+            promise.resolve(true)
+        } catch (e: Throwable) {
+            Log.w(TAG, "startImuMonitoring warning: ${e.message}")
+            promise.resolve(false)
+        }
+    }
+
+    @ReactMethod
+    fun stopImuMonitoring(promise: Promise) {
+        stopImuInternal()
+        promise.resolve(true)
+    }
+
+    private fun stopImuInternal() {
+        try {
+            imuListener?.let { listener ->
+                imuSensorManager?.unregisterListener(listener)
+            }
+        } catch (_: Throwable) {
+        } finally {
+            imuListener = null
+            imuSensorManager = null
+            isImuMonitoring = false
+            hasAccelSample = false
+        }
+    }
+
+    private fun emitImuSample() {
+        try {
+            if (!reactApplicationContext.hasActiveReactInstance() && !reactApplicationContext.isBridgeless) return
+            val ax = lastAccel[0].toDouble()
+            val ay = lastAccel[1].toDouble()
+            val az = lastAccel[2].toDouble()
+
+            val pitchDeg = Math.toDegrees(atan2(abs(ay), sqrt(ax * ax + az * az)))
+            val rollDeg = Math.toDegrees(atan2(ax, sqrt(ay * ay + az * az)))
+
+            val payload = Arguments.createMap().apply {
+                putDouble("accelX", ax)
+                putDouble("accelY", ay)
+                putDouble("accelZ", az)
+                putDouble("gyroX", lastGyro[0].toDouble())
+                putDouble("gyroY", lastGyro[1].toDouble())
+                putDouble("gyroZ", lastGyro[2].toDouble())
+                putDouble("pitchDeg", pitchDeg)
+                putDouble("rollDeg", rollDeg)
+                putDouble("timestamp", System.currentTimeMillis().toDouble())
+            }
+            reactApplicationContext.emitDeviceEvent("DualCameraImuSample", payload)
+        } catch (_: Throwable) {
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    @ReactMethod
+    fun checkMockLocationStatus(promise: Promise) {
+        try {
+            val locationManager =
+                reactApplicationContext.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            val providers = listOf(
+                LocationManager.GPS_PROVIDER,
+                LocationManager.NETWORK_PROVIDER
+            )
+            var isMocked = false
+            for (provider in providers) {
+                try {
+                    val loc: Location? = locationManager.getLastKnownLocation(provider)
+                    if (loc != null) {
+                        val flagged = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            loc.isMock
+                        } else {
+                            @Suppress("DEPRECATION")
+                            loc.isFromMockProvider
+                        }
+                        if (flagged) {
+                            isMocked = true
+                            break
+                        }
+                    }
+                } catch (_: SecurityException) {
+                } catch (_: Throwable) {
+                }
+            }
+            promise.resolve(isMocked)
+        } catch (_: Throwable) {
+            promise.resolve(false)
         }
     }
 

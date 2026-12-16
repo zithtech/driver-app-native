@@ -3,6 +3,8 @@ import {
   normalizeWalletSummary,
   normalizeWalletTransactions,
   extractRazorpayErrorMessage,
+  extractRechargeOrderConfig,
+  buildSafeRazorpayPrefill,
   formatINR,
   generateIdempotencyKey,
 } from '../src/utils/walletUtils';
@@ -106,6 +108,47 @@ describe('walletUtils', () => {
       expect(
         extractRazorpayErrorMessage(JSON.stringify({ error: { description: 'Payment cancelled by user' } }))
       ).toBe('Payment cancelled by user');
+      expect(
+        extractRazorpayErrorMessage({ status: 'FETCH_ERROR', error: 'Network request failed' })
+      ).toBe('Network request failed');
+    });
+
+    it('extracts Razorpay order config safely across rupees vs paise and integer id vs razorpay_order_id', () => {
+      const cfg = extractRechargeOrderConfig(
+        {
+          data: {
+            id: 42,
+            razorpay_order_id: 'order_Test123456',
+            amount: 200,
+            key_id: 'rzp_test_server_key',
+          },
+        },
+        200,
+        'rzp_test_fallback'
+      );
+      expect(cfg.orderId).toBe('order_Test123456');
+      expect(cfg.amountPaise).toBe(20000);
+      expect(cfg.razorpayKey).toBe('rzp_test_server_key');
+
+      const paiseCfg = extractRechargeOrderConfig(
+        {
+          order_id: 'order_Paise999',
+          amount_paise: 10000,
+        },
+        100,
+        'rzp_test_fallback'
+      );
+      expect(paiseCfg.orderId).toBe('order_Paise999');
+      expect(paiseCfg.amountPaise).toBe(10000);
+      expect(paiseCfg.razorpayKey).toBe('rzp_test_fallback');
+
+      expect(() =>
+        extractRechargeOrderConfig({ data: { id: 15 } }, 200, 'rzp_test_fallback')
+      ).toThrow('internal order ID');
+
+      expect(
+        buildSafeRazorpayPrefill({ email: 'bad-email', phone_number: '98765 43210', full_name: 'Karthik' })
+      ).toEqual({ contact: '9876543210', name: 'Karthik' });
     });
   });
 });

@@ -49,13 +49,13 @@ const DrivingTestResultScreen = ({ navigation, route }: any) => {
   const isReview = score >= 60 && score < 80;
 
   const scoreCategories: ScoreItem[] = [
-    { key: 'braking', label: t('braking_perf', 'Braking Smoothness'), score: breakdown?.braking ?? 14, maxScore: 15, icon: 'stop-circle-outline' },
-    { key: 'accel', label: t('accel_ctrl', 'Acceleration Control'), score: breakdown?.acceleration ?? 10, maxScore: 10, icon: 'speedometer-outline' },
-    { key: 'turning', label: t('turning_perf', 'Turning & Lane Discipline'), score: breakdown?.turning ?? 13, maxScore: 15, icon: 'git-branch-outline' },
-    { key: 'speed', label: t('speed_mgmt', 'Speed Limit Compliance'), score: breakdown?.speed ?? 13, maxScore: 15, icon: 'flash-outline' },
-    { key: 'route', label: t('route_comp', 'Route & Waypoint Adherence'), score: breakdown?.route ?? 15, maxScore: 15, icon: 'navigate-outline' },
-    { key: 'parking', label: t('parking_perf', 'Reverse Parking Test'), score: breakdown?.parking ?? 14, maxScore: 15, icon: 'car-outline' },
-    { key: 'signal', label: t('signal_comp', 'Traffic Signal Discipline'), score: breakdown?.signal ?? 15, maxScore: 15, icon: 'warning-outline' },
+    { key: 'groundSafety', label: t('ground_safety_score', 'Ground Safety & Boundary'), score: breakdown?.groundSafety ?? breakdown?.route ?? 0, maxScore: 15, icon: 'shield-checkmark-outline' },
+    { key: 'braking', label: t('braking_perf', 'Braking Smoothness'), score: breakdown?.braking ?? 0, maxScore: 15, icon: 'stop-circle-outline' },
+    { key: 'accel', label: t('accel_ctrl', 'Throttle & Launch Control'), score: breakdown?.acceleration ?? 0, maxScore: 10, icon: 'speedometer-outline' },
+    { key: 'turning', label: t('turning_perf', 'Round Loop & Steering'), score: breakdown?.turning ?? 0, maxScore: 15, icon: 'sync-outline' },
+    { key: 'parking', label: t('parking_perf', 'Reverse Box Parking'), score: breakdown?.parking ?? 0, maxScore: 15, icon: 'car-outline' },
+    { key: 'speed', label: t('speed_mgmt', 'Speed Discipline (≤ 25 km/h)'), score: breakdown?.speed ?? 0, maxScore: 15, icon: 'flash-outline' },
+    { key: 'stepCompliance', label: t('step_compliance', 'Step Flow & Hold Discipline'), score: breakdown?.stepCompliance ?? breakdown?.signal ?? 0, maxScore: 15, icon: 'checkmark-done-outline' },
   ];
 
   const getVerdictDetails = () => {

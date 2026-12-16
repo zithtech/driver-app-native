@@ -4,12 +4,12 @@ import {
   Text,
   StyleSheet,
   Pressable,
-  Image,
   TextInput,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
   ImageBackground,
+  NativeModules,
 } from 'react-native';
 import { useSelector } from 'react-redux';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -21,6 +21,11 @@ import { useAlert } from '../../context/AlertContext';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import { useAppTheme } from '../../context/ThemeContext';
 import AppStatusBar from '../../Components/AppStatusBar';
+import {
+  extractRazorpayErrorMessage,
+  extractRechargeOrderConfig,
+  buildSafeRazorpayPrefill,
+} from '../../utils/walletUtils';
 
 const QUICK_AMOUNTS = [100, 200, 500, 1000, 2000];
 
@@ -48,38 +53,53 @@ const AddMoneyScreen = ({ navigation, route }: any) => {
     
     try {
       const orderResult = await createOrder({ driverId, amount }).unwrap();
-      const options = {
+      const orderData = extractRechargeOrderConfig(
+        orderResult,
+        amount,
+        Config.RAZORPAY_KEY_ID || 'rzp_test_SCjewpaZ96XBWa'
+      );
+
+      if (!NativeModules.RNRazorpayCheckout?.open) {
+        throw new Error(
+          'Razorpay Checkout SDK is unavailable in this build. Please rebuild and reinstall the app.'
+        );
+      }
+
+      const options: Record<string, any> = {
         description: 'Wallet Topup',
-        image: Image.resolveAssetSource(require('../../assets/images/applogo.png')).uri,
-        currency: orderResult?.data?.currency || orderResult?.currency || 'INR',
-        key: Config.RAZORPAY_KEY_ID || 'rzp_test_SCjewpaZ96XBWa',
-        amount: orderResult?.data?.amount || orderResult?.amount || String(amount * 100),
+        currency: orderData.currency,
+        key: orderData.razorpayKey,
+        amount: String(orderData.amountPaise),
         name: 'T2drive',
-        order_id: orderResult?.data?.order_id || orderResult?.data?.id || orderResult?.order_id || orderResult?.id,
-        prefill: { email: user?.email || '', contact: user?.phone_number || '', name: user?.full_name || '' },
-        theme: { color: '#2563eb' }
+        order_id: orderData.orderId,
+        prefill: buildSafeRazorpayPrefill(user),
+        theme: { color: '#2563eb' },
       };
-      
-      const data = await RazorpayCheckout.open(options);
-      
+
+      if (orderData.logoUrl) {
+        options.image = orderData.logoUrl;
+      }
+
+      const data = await RazorpayCheckout.open(options as any);
+
       const verifyRes = await verifyPayment({
-        driverId, 
-        amount, 
-        razorpay_order_id: data.razorpay_order_id || '', 
-        razorpay_payment_id: data.razorpay_payment_id || '', 
-        razorpay_signature: data.razorpay_signature || ''
+        driverId,
+        amount,
+        razorpay_order_id: data.razorpay_order_id || orderData.orderId,
+        razorpay_payment_id: data.razorpay_payment_id || '',
+        razorpay_signature: data.razorpay_signature || '',
       }).unwrap();
-      
+
       if (verifyRes.success) {
-        navigation.replace('WalletSuccessScreen', { 
-            amount, 
-            transactionId: data.razorpay_payment_id, 
-            orderId: data.razorpay_order_id, 
-            date: new Date().toISOString() 
+        navigation.replace('WalletSuccessScreen', {
+          amount,
+          transactionId: data.razorpay_payment_id,
+          orderId: data.razorpay_order_id || orderData.orderId,
+          date: new Date().toISOString(),
         });
       }
     } catch (error: any) {
-      const errorMsg = error?.message || error?.error?.description || error?.description || (typeof error === 'string' ? error : 'Payment cancelled or failed');
+      const errorMsg = extractRazorpayErrorMessage(error);
       navigation.replace('PaymentFailedScreen', { amount, returnScreen: 'AddMoneyScreen', errorReason: errorMsg });
     }
   };

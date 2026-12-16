@@ -5,6 +5,8 @@ import {
   Blocked_Nav,
   Dashboard_Nav,
   DeviceCompatibilityCheck_Nav,
+  NearbyGroundSelection_Nav,
+  MountCalibration_Nav,
   DocumentScreen_Nav,
   DocumentUploadScreen_Nav,
   DrivingTestCompletion_Nav,
@@ -606,6 +608,8 @@ const ALLOWED_SAVED_SCREENS_BY_STAGE: Record<string, string[]> = {
   DRIVING_TEST_INTRO: [
     DrivingTestIntro_Nav,
     DeviceCompatibilityCheck_Nav,
+    NearbyGroundSelection_Nav,
+    MountCalibration_Nav,
     'HelpCenterScreen',
     'FAQScreen',
     'ChatbotScreen',
@@ -615,6 +619,8 @@ const ALLOWED_SAVED_SCREENS_BY_STAGE: Record<string, string[]> = {
     OnboardingFinalStatus_Nav,
     DrivingTestResult_Nav,
     DeviceCompatibilityCheck_Nav,
+    NearbyGroundSelection_Nav,
+    MountCalibration_Nav,
     'HelpCenterScreen',
     'FAQScreen',
     'ChatbotScreen',
@@ -738,9 +744,12 @@ export const getRestoredRoutes = (
     return [{ name: stageRoute }];
   }
 
-  // Never reopen onto DrivingTestResultScreen without cached score
+  // Never reopen onto MountCalibration without ground params or DocumentUpload without doc
   if (savedRoute.name === DocumentUploadScreen_Nav && !savedRoute.params?.doc) {
     return [{ name: DocumentScreen_Nav }];
+  }
+  if (savedRoute.name === MountCalibration_Nav && !savedRoute.params?.groundInfo) {
+    return [{ name: NearbyGroundSelection_Nav }];
   }
 
   // Pending completion always takes precedence in DRIVING_TEST_IN_PROGRESS

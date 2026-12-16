@@ -220,7 +220,11 @@ export const extractRazorpayErrorMessage = (error: any): string => {
       errorMsg = reason.charAt(0).toUpperCase() + reason.slice(1);
     } else if (parsedError?.data?.message) {
       errorMsg = parsedError.data.message;
-    } else if (parsedError?.description) {
+    } else if (typeof parsedError?.data?.error === 'string' && parsedError.data.error.trim()) {
+      errorMsg = parsedError.data.error;
+    } else if (typeof parsedError?.error === 'string' && parsedError.error.trim()) {
+      errorMsg = parsedError.error;
+    } else if (parsedError?.description && parsedError.description !== 'undefined') {
       errorMsg = parsedError.description;
     } else if (parsedError?.message) {
       errorMsg = parsedError.message;
@@ -231,4 +235,121 @@ export const extractRazorpayErrorMessage = (error: any): string => {
     // fallback to default
   }
   return errorMsg;
+};
+
+export interface NormalizedRazorpayOrder {
+  orderId: string;
+  amountPaise: number;
+  currency: string;
+  razorpayKey: string;
+  logoUrl?: string;
+}
+
+/**
+ * Normalizes order creation payloads across backend response shapes so RazorpayCheckout
+ * receives a valid Razorpay order_id (not a DB integer PK), paise amount (not rupees),
+ * and matching merchant key.
+ */
+export const extractRechargeOrderConfig = (
+  orderRes: any,
+  fallbackAmountRupees: number,
+  fallbackKey: string
+): NormalizedRazorpayOrder => {
+  if (orderRes?.success === false) {
+    throw new Error(orderRes?.message || 'Unable to initialize payment order.');
+  }
+
+  const orderData = orderRes?.data?.order || orderRes?.data || orderRes?.order || orderRes || {};
+  const outerData = orderRes?.data || orderRes || {};
+
+  if (orderData?.success === false) {
+    throw new Error(orderData?.message || 'Unable to initialize payment order.');
+  }
+
+  const candidateIds = [
+    orderData.razorpay_order_id,
+    orderData.order_id,
+    orderData.gateway_order_id,
+    orderData.razorpayOrderId,
+    orderData.orderId,
+    outerData.razorpay_order_id,
+    outerData.order_id,
+    outerData.gateway_order_id,
+    typeof orderData.id === 'string' ? orderData.id : undefined,
+  ];
+
+  const rawOrderId = candidateIds.find(
+    (val) => typeof val === 'string' && val.trim().length > 0
+  );
+
+  if (!rawOrderId) {
+    if (typeof orderData.id === 'number') {
+      throw new Error('Server returned an internal order ID instead of a Razorpay order_id.');
+    }
+    throw new Error(orderRes?.message || 'Unable to initialize payment order. Missing order_id.');
+  }
+
+  const expectedPaise = Math.max(100, Math.round(fallbackAmountRupees * 100));
+  const rawPaise = toNullableNumber(orderData.amount_paise ?? outerData.amount_paise);
+  const rawGenericAmount = toNullableNumber(orderData.amount ?? outerData.amount);
+
+  let amountPaise = expectedPaise;
+  if (rawPaise !== null && rawPaise > 0) {
+    amountPaise = Math.round(rawPaise);
+  } else if (rawGenericAmount !== null && rawGenericAmount > 0) {
+    // If backend returned amount in Rupees (e.g. 200 instead of 20000), convert to paise
+    if (
+      Math.abs(rawGenericAmount - fallbackAmountRupees) < 0.01 &&
+      expectedPaise >= 1000
+    ) {
+      amountPaise = Math.round(rawGenericAmount * 100);
+    } else {
+      amountPaise = Math.round(rawGenericAmount);
+    }
+  }
+
+  const razorpayKey = String(
+    orderData.razorpay_key_id ||
+      orderData.key_id ||
+      orderData.key ||
+      orderData.razorpayKeyId ||
+      outerData.razorpay_key_id ||
+      outerData.key_id ||
+      outerData.key ||
+      fallbackKey ||
+      ''
+  ).trim();
+
+  if (!razorpayKey) {
+    throw new Error('Missing Razorpay merchant key configuration.');
+  }
+
+  const rawLogo = orderData.logo_url || outerData.logo_url;
+  const logoUrl =
+    typeof rawLogo === 'string' && rawLogo.startsWith('https://') ? rawLogo : undefined;
+
+  return {
+    orderId: String(rawOrderId).trim(),
+    amountPaise,
+    currency: String(orderData.currency || outerData.currency || 'INR'),
+    razorpayKey,
+    logoUrl,
+  };
+};
+
+export const buildSafeRazorpayPrefill = (user: any): Record<string, string> => {
+  const prefill: Record<string, string> = {};
+  const email = typeof user?.email === 'string' ? user.email.trim() : '';
+  if (/\S+@\S+\.\S+/.test(email)) {
+    prefill.email = email;
+  }
+  const phone = typeof user?.phone_number === 'string' ? user.phone_number.replace(/\s+/g, '') : '';
+  if (phone.length >= 10) {
+    prefill.contact = phone;
+  }
+  const name = typeof user?.full_name === 'string' ? user.full_name.trim() : '';
+  if (name) {
+    prefill.name = name;
+  }
+  return prefill;
 };

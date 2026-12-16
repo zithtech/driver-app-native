@@ -1,7 +1,7 @@
 import Tts from 'react-native-tts';
 import { Platform } from 'react-native';
 
-export type VoiceLanguage = 'en' | 'ta';
+export type VoiceLanguage = 'en' | 'ta' | 'hi';
 
 export interface VoiceInstructionLog {
   id: string;
@@ -20,6 +20,9 @@ class VoiceGuidanceService {
   private isSpeaking = false;
   private instructionLogs: VoiceInstructionLog[] = [];
   private isMuted: boolean = false;
+  private queueEmptyListeners: Array<() => void> = [];
+  private suppressCancelUntilMs = 0;
+  private currentUtteranceStarted = false;
 
   constructor() {
     this.init();
@@ -33,15 +36,22 @@ class VoiceGuidanceService {
 
       Tts.addEventListener('tts-start', () => {
         this.isSpeaking = true;
+        this.currentUtteranceStarted = true;
+        this.suppressCancelUntilMs = 0;
       });
 
       Tts.addEventListener('tts-finish', () => {
         this.isSpeaking = false;
+        this.currentUtteranceStarted = false;
         this.processQueue();
       });
 
       Tts.addEventListener('tts-cancel', () => {
+        if (!this.currentUtteranceStarted && Date.now() < this.suppressCancelUntilMs) {
+          return;
+        }
         this.isSpeaking = false;
+        this.currentUtteranceStarted = false;
         this.processQueue();
       });
 
@@ -58,6 +68,9 @@ class VoiceGuidanceService {
       if (lang === 'ta') {
         const tamilCode = Platform.OS === 'ios' ? 'ta-IN' : 'ta_IN';
         await Tts.setDefaultLanguage(tamilCode);
+      } else if (lang === 'hi') {
+        const hindiCode = Platform.OS === 'ios' ? 'hi-IN' : 'hi_IN';
+        await Tts.setDefaultLanguage(hindiCode);
       } else {
         const enCode = Platform.OS === 'ios' ? 'en-US' : 'en_US';
         await Tts.setDefaultLanguage(enCode);
@@ -116,13 +129,32 @@ class VoiceGuidanceService {
     }
   }
 
+  /**
+   * Interrupts non-urgent speech for critical safety / milestone alerts
+   */
+  speakPriority(text: string, options?: { checkpointId?: string; language?: VoiceLanguage }) {
+    if (this.isMuted || !text) return;
+    try {
+      if (this.isSpeaking) {
+        this.suppressCancelUntilMs = Date.now() + 350;
+        this.currentUtteranceStarted = false;
+      }
+      Tts.stop();
+      this.speechQueue = [];
+      this.isSpeaking = false;
+    } catch {}
+    this.speak(text, { ...options, force: true });
+  }
+
   private executeSpeak(text: string) {
     try {
       this.isSpeaking = true;
+      this.currentUtteranceStarted = false;
       Tts.speak(text);
     } catch (e) {
       console.warn('[VoiceGuidanceService] Speech error:', e);
       this.isSpeaking = false;
+      this.currentUtteranceStarted = false;
       this.processQueue();
     }
   }
@@ -133,7 +165,16 @@ class VoiceGuidanceService {
       if (nextText) {
         this.executeSpeak(nextText);
       }
+    } else if (!this.isSpeaking && this.speechQueue.length === 0) {
+      this.queueEmptyListeners.forEach((l) => l());
     }
+  }
+
+  onQueueEmpty(listener: () => void) {
+    this.queueEmptyListeners.push(listener);
+    return () => {
+      this.queueEmptyListeners = this.queueEmptyListeners.filter((l) => l !== listener);
+    };
   }
 
   stop() {

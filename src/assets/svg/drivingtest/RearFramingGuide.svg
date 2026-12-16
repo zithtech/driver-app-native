@@ -1,0 +1,14 @@
+<svg width="320" height="200" viewBox="0 0 320 200" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Corner brackets -->
+  <path d="M16 42V18H44" stroke="#10B981" stroke-width="3" stroke-linecap="round" />
+  <path d="M276 18H304V42" stroke="#10B981" stroke-width="3" stroke-linecap="round" />
+  <path d="M16 158V182H44" stroke="#10B981" stroke-width="3" stroke-linecap="round" />
+  <path d="M276 182H304V158" stroke="#10B981" stroke-width="3" stroke-linecap="round" />
+
+  <!-- Horizon line -->
+  <line x1="28" y1="90" x2="292" y2="90" stroke="#38BDF8" stroke-width="2" stroke-dasharray="6 6" />
+  <circle cx="160" cy="90" r="5" fill="#38BDF8" />
+
+  <!-- Bottom hood zone boundary -->
+  <path d="M24 166C90 154 230 154 296 166" stroke="#F59E0B" stroke-width="2" stroke-dasharray="4 4" />
+</svg>

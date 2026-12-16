@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { useDispatch, useSelector } from 'react-redux';
 import { useAppTheme } from '../../context/ThemeContext';
 import { Text } from '../../Components';
-import { OnboardingFinalStatus_Nav } from '../../Navigations/navigations';
+import { OnboardingFinalStatus_Nav, DrivingTestIntro_Nav } from '../../Navigations/navigations';
 import {
   useCompleteDrivingTestSessionMutation,
   useUploadDrivingRecordingSegmentMutation,
@@ -168,10 +168,16 @@ const DrivingTestCompletionScreen = ({ navigation, route }: any) => {
             setUploadProgress(80);
           }
 
-          // Stage 2.5: Fallback for developer simulation / emulator testing without physical camera files
+          // Stage 2.5: In DEV builds only, allow emulator testing without physical camera MP4 files;
+          // in production builds, require at least one recorded camera stream.
           if (!rearVideoPath && !frontVideoPath && !uploadedTracksRef.current.rear && !uploadedTracksRef.current.front) {
+            if (!__DEV__) {
+              throw new Error(
+                'No driving video recording was captured. Please verify camera permissions and retake the test.'
+              );
+            }
             setUploadProgress(50);
-            setCurrentStage('Registering test drive video streams...');
+            setCurrentStage('Registering test drive video streams (Dev)...');
             try {
               await uploadSegment({
                 sessionId: activeSessionId,
@@ -205,35 +211,54 @@ const DrivingTestCompletionScreen = ({ navigation, route }: any) => {
 
         // Stage 3: Finalize assessment score on backend
         setUploadProgress(88);
-        setCurrentStage('Verifying GPS telemetry & generating Drive Score...');
+        setCurrentStage('Verifying GPS & motion telemetry & generating Drive Score...');
 
-        let finalScore = 84;
-        let finalVerdict = 'RECOMMENDED_PASS';
-        let finalBreakdown = {
-          braking: 14,
-          acceleration: 10,
-          turning: 13,
-          speed: 13,
-          route: 15,
-          parking: 14,
-          signal: 15,
-        };
+        const realDistanceMeters = Math.max(
+          0,
+          Math.round(Number(resolvedParams?.totalDistanceMeters || 0))
+        );
+        const isDevOfflineBypass = Boolean(__DEV__ && resolvedParams?.isLocalDevBypass);
 
-        if (activeSessionId) {
+        let finalScore: number;
+        let finalVerdict: string;
+        let finalBreakdown: any;
+
+        if (isDevOfflineBypass) {
+          finalScore = 88;
+          finalVerdict = 'RECOMMENDED_PASS';
+          finalBreakdown = {
+            braking: 14,
+            acceleration: 9,
+            turning: 13,
+            speed: 14,
+            groundSafety: 14,
+            parking: 13,
+            stepCompliance: 11,
+          };
+        } else {
+          if (!activeSessionId) {
+            throw new Error('Missing active driving test session ID. Please retry or restart the test.');
+          }
+
           const res = await completeSession({
             sessionId: activeSessionId,
             driverId: activeDriverId,
             totalDurationSeconds: elapsedSec,
-            totalDistanceMeters: 4500,
+            totalDistanceMeters: realDistanceMeters,
             checkpointsCompleted: resolvedParams?.checkpointsCompleted || [],
             eventsSummary: resolvedParams?.events || [],
+            testMode: 'EMPTY_GROUND',
+            conesUsed: Boolean(resolvedParams?.conesUsed),
+            groundMetadata: resolvedParams?.groundMetadata || null,
           }).unwrap();
 
-          if (res?.driveScore !== undefined) {
-            finalScore = res.driveScore;
-            finalVerdict = res.autoVerdict || 'RECOMMENDED_PASS';
-            finalBreakdown = res.scoreBreakdown || finalBreakdown;
+          if (typeof res?.driveScore !== 'number') {
+            throw new Error('Server did not return a valid driving score. Please retry submission.');
           }
+
+          finalScore = res.driveScore;
+          finalVerdict = res.autoVerdict || (finalScore >= 80 ? 'RECOMMENDED_PASS' : finalScore >= 60 ? 'MANUAL_REVIEW' : 'RETEST_REQUIRED');
+          finalBreakdown = res.scoreBreakdown || {};
         }
 
         if (isCancelled) return;
@@ -296,6 +321,16 @@ const DrivingTestCompletionScreen = ({ navigation, route }: any) => {
 
   const hasRear = Boolean(resolvedParams?.rearVideoPath);
   const hasFront = Boolean(resolvedParams?.frontVideoPath || resolvedParams?.recordedVideoPath);
+
+  const handleRestartAfterMissingVideo = async () => {
+    await storage.remove(PENDING_DRIVING_TEST_COMPLETION_KEY);
+    await storage.remove('ACTIVE_DRIVING_TEST_SESSION');
+    dispatch(setUser({ onboarding_status: 'DRIVING_TEST_INTRO' }));
+    navigation.reset({
+      index: 0,
+      routes: [{ name: DrivingTestIntro_Nav }],
+    });
+  };
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.colors.background }]}>
@@ -386,14 +421,28 @@ const DrivingTestCompletionScreen = ({ navigation, route }: any) => {
         </View>
 
         {uploadError ? (
-          <TouchableOpacity
-            style={styles.retryBtn}
-            onPress={() => setRetryCount((c) => c + 1)}
-            activeOpacity={0.85}
-          >
-            <Ionicons name="refresh" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
-            <Text style={[fonts.bold, styles.retryBtnText]}>Retry Video Upload</Text>
-          </TouchableOpacity>
+          <View style={{ width: '100%', alignItems: 'center' }}>
+            {(hasRear || hasFront || __DEV__) && (
+              <TouchableOpacity
+                style={styles.retryBtn}
+                onPress={() => setRetryCount((c) => c + 1)}
+                activeOpacity={0.85}
+              >
+                <Ionicons name="refresh" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+                <Text style={[fonts.bold, styles.retryBtnText]}>Retry Video Upload</Text>
+              </TouchableOpacity>
+            )}
+            {!hasRear && !hasFront && (
+              <TouchableOpacity
+                style={[styles.retryBtn, { backgroundColor: '#10B981', marginTop: 12 }]}
+                onPress={handleRestartAfterMissingVideo}
+                activeOpacity={0.85}
+              >
+                <Ionicons name="car-sport" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+                <Text style={[fonts.bold, styles.retryBtnText]}>Retake Driving Test</Text>
+              </TouchableOpacity>
+            )}
+          </View>
         ) : (
           <ActivityIndicator size="small" color="#2563EB" style={{ marginTop: 20 }} />
         )}

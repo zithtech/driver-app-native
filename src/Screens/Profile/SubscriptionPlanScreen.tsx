@@ -7,9 +7,9 @@ import {
   RefreshControl,
   ScrollView,
   ActivityIndicator,
-  Image,
   Modal,
   TextInput,
+  NativeModules,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsFocused } from '@react-navigation/native';
@@ -41,6 +41,8 @@ import {
   formatINR,
   generateIdempotencyKey,
   extractRazorpayErrorMessage,
+  extractRechargeOrderConfig,
+  buildSafeRazorpayPrefill,
 } from '../../utils/walletUtils';
 
 const RechargePlanScreen: React.FC<any> = ({ navigation }) => {
@@ -326,44 +328,58 @@ const RechargePlanScreen: React.FC<any> = ({ navigation }) => {
         ...(activePromoCode ? { promo_code: activePromoCode } : {}),
       }).unwrap();
 
-      const orderData = orderRes?.data || orderRes || {};
-      const orderId = orderData.order_id || orderData.gateway_order_id || orderData.id;
-      const amountPaise = orderData.amount_paise || orderData.amount || Math.round(plan.recharge_amount * 100);
-      const razorpayKey = orderData.razorpay_key_id || Config.RAZORPAY_KEY_ID || 'rzp_test_SCjewpaZ96XBWa';
+      const orderData = extractRechargeOrderConfig(
+        orderRes,
+        plan.recharge_amount,
+        Config.RAZORPAY_KEY_ID || 'rzp_test_SCjewpaZ96XBWa'
+      );
 
-      if (!orderId) {
-        throw new Error('Unable to initialize payment order. Please try again.');
+      if (!NativeModules.RNRazorpayCheckout?.open) {
+        throw new Error(
+          'Razorpay Checkout SDK is unavailable in this build. Please rebuild and reinstall the Android/iOS app.'
+        );
       }
 
       setProcessingMessage(t('opening_razorpay', 'Opening Razorpay Checkout...'));
 
-      const options = {
-        description: `Wallet Recharge: Pay ₹${plan.recharge_amount} → Get ₹${plan.ride_value} Ride Value`,
-        image: Image.resolveAssetSource(require('../../assets/images/applogo.png')).uri,
-        currency: orderData.currency || 'INR',
-        key: razorpayKey,
-        amount: String(amountPaise),
-        order_id: orderId,
+      const options: Record<string, any> = {
+        description: `Wallet Recharge: Pay ₹${plan.recharge_amount} -> Get ₹${plan.ride_value} Ride Value`,
+        currency: orderData.currency,
+        key: orderData.razorpayKey,
+        amount: String(orderData.amountPaise),
+        order_id: orderData.orderId,
         name: 'T2drive',
-        prefill: {
-          email: user?.email || '',
-          contact: user?.phone_number || '',
-          name: user?.full_name || '',
-        },
+        prefill: buildSafeRazorpayPrefill(user),
         theme: { color: '#16A34A' },
       };
+
+      if (orderData.logoUrl) {
+        options.image = orderData.logoUrl;
+      }
+
+      if (__DEV__) {
+        console.log('[RechargePlan] Opening Razorpay:', {
+          orderId: orderData.orderId,
+          amountPaise: orderData.amountPaise,
+          currency: orderData.currency,
+          keyPrefix: orderData.razorpayKey.slice(0, 12),
+        });
+      }
 
       const paymentData = await RazorpayCheckout.open(options as any);
 
       await verifyOrRecoverPayment(
         plan,
-        paymentData.razorpay_order_id || orderId,
+        paymentData.razorpay_order_id || orderData.orderId,
         paymentData.razorpay_payment_id || '',
         paymentData.razorpay_signature || ''
       );
       return Promise.resolve();
     } catch (error: any) {
       const errorMsg = extractRazorpayErrorMessage(error);
+      if (__DEV__) {
+        console.warn('[RechargePlan] Payment failed:', errorMsg, error);
+      }
       if (isRetry) {
         return Promise.reject(errorMsg);
       }
@@ -442,27 +458,33 @@ const RechargePlanScreen: React.FC<any> = ({ navigation }) => {
         >
           {/* Current Ride Wallet Banner */}
           <View style={[styles.balanceBanner, { backgroundColor: isDark ? '#1E293B' : '#ECFDF5', borderColor: isDark ? '#334155' : '#A7F3D0' }]}>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.balanceLabel, { color: isDark ? '#94A3B8' : '#047857' }]}>
-                {t('available_ride_balance', 'Available Ride Balance')}
-              </Text>
-              <Text style={[styles.balanceValue, { color: isDark ? '#FFFFFF' : '#065F46' }]}>
-                {formatINR(walletSummary.available_balance)}
-              </Text>
-              <View style={styles.benefitChipsRow}>
-                <View style={styles.benefitChip}>
-                  <Ionicons name="infinite" size={13} color="#059669" />
-                  <Text style={styles.benefitChipText}>{t('never_expires', 'Never Expires')}</Text>
-                </View>
-                <View style={styles.benefitChip}>
-                  <Ionicons name="checkmark-done-circle-outline" size={13} color="#059669" />
-                  <Text style={styles.benefitChipText}>{t('deducted_after_ride', 'Deducted after ride')}</Text>
-                </View>
+            <View style={styles.balanceBannerTop}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.balanceLabel, { color: isDark ? '#94A3B8' : '#047857' }]}>
+                  {t('available_ride_balance', 'Available Ride Balance')}
+                </Text>
+                <Text style={[styles.balanceValue, { color: isDark ? '#FFFFFF' : '#065F46' }]}>
+                  {formatINR(walletSummary.available_balance)}
+                </Text>
+              </View>
+              <View style={[styles.multiplierHeroBadge, { backgroundColor: '#16A34A' }]}>
+                <Text style={styles.multiplierHeroNum}>10x</Text>
+                <Text style={styles.multiplierHeroLabel}>VALUE</Text>
               </View>
             </View>
-            <View style={[styles.multiplierHeroBadge, { backgroundColor: '#16A34A' }]}>
-              <Text style={styles.multiplierHeroNum}>10x</Text>
-              <Text style={styles.multiplierHeroLabel}>VALUE</Text>
+            <View style={styles.benefitChipsRow}>
+              <View style={styles.benefitChip}>
+                <Ionicons name="infinite" size={13} color="#059669" />
+                <Text style={styles.benefitChipText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
+                  {t('never_expires', 'Never Expires')}
+                </Text>
+              </View>
+              <View style={styles.benefitChip}>
+                <Ionicons name="checkmark-done-circle-outline" size={13} color="#059669" />
+                <Text style={styles.benefitChipText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
+                  {t('deducted_after_ride', 'Deducted after ride')}
+                </Text>
+              </View>
             </View>
           </View>
 
@@ -807,26 +829,36 @@ const styles = StyleSheet.create({
   retryBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: ms(14) },
   scrollContent: { padding: ms(16) },
   balanceBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
     padding: ms(16),
     borderRadius: ms(16),
     borderWidth: 1,
     marginBottom: vs(12),
   },
+  balanceBannerTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
   balanceLabel: { fontSize: ms(12), fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.4 },
   balanceValue: { fontSize: ms(28), fontWeight: '800', marginTop: vs(2) },
-  benefitChipsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: ms(8), marginTop: vs(8) },
+  benefitChipsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'nowrap',
+    gap: ms(8),
+    marginTop: vs(10),
+  },
   benefitChip: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 1,
     backgroundColor: 'rgba(16, 185, 129, 0.12)',
     paddingHorizontal: ms(8),
     paddingVertical: vs(4),
     borderRadius: ms(8),
     gap: ms(4),
   },
-  benefitChipText: { fontSize: ms(11), fontWeight: '600', color: '#059669' },
+  benefitChipText: { fontSize: ms(11), fontWeight: '600', color: '#059669', flexShrink: 1 },
   multiplierHeroBadge: {
     width: ms(62),
     height: ms(62),

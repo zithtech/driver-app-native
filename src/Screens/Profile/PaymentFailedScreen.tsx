@@ -24,16 +24,30 @@ const PaymentFailedScreen = () => {
   const planName = route.params?.planName;
   const returnScreen = route.params?.returnScreen || 'WalletScreen';
   const transactionId = route.params?.transactionId;
-  
+
   const [isRetrying, setIsRetrying] = React.useState(false);
+  const [displayError, setDisplayError] = React.useState<string>(
+    route.params?.errorReason || ''
+  );
+
+  React.useEffect(() => {
+    if (route.params?.errorReason) {
+      setDisplayError(route.params.errorReason);
+    }
+  }, [route.params?.errorReason]);
 
   const handleTryAgain = async () => {
     if (route.params?.onRetry) {
       setIsRetrying(true);
       try {
         await route.params.onRetry();
-      } catch (e) {
+      } catch (e: any) {
         setIsRetrying(false);
+        if (typeof e === 'string' && e.trim()) {
+          setDisplayError(e);
+        } else if (e?.message) {
+          setDisplayError(e.message);
+        }
       }
     } else {
       navigation.replace(returnScreen);
@@ -61,8 +75,9 @@ const PaymentFailedScreen = () => {
 
   return (
     <ImageBackground 
-      source={require('../../assets/images/faild.png')} 
+      source={require('../../assets/images/faild.png')}
       style={styles.container}
+      imageStyle={{ opacity: isDark ? 0.12 : 1 }}
       resizeMode="cover"
     >
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor="transparent" translucent />
@@ -142,7 +157,9 @@ const PaymentFailedScreen = () => {
           <View style={styles.alertTextContainer}>
             <Text style={styles.alertTitle}>{t('Why did this happen?')}</Text>
             <Text style={styles.alertSubtitle}>
-              {t('Your bank may have declined the transaction, insufficient balance, or a temporary issue. Please check and try again.')}
+              {displayError
+                ? displayError
+                : t('Your bank may have declined the transaction, insufficient balance, or a temporary issue. Please check and try again.')}
             </Text>
           </View>
         </View>

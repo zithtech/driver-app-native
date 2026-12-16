@@ -1,6 +1,28 @@
-import { NativeModules, Platform, requireNativeComponent, ViewProps } from 'react-native';
+import {
+  NativeEventEmitter,
+  NativeModules,
+  Platform,
+  requireNativeComponent,
+  ViewProps,
+} from 'react-native';
 
 const { DualCameraModule } = NativeModules;
+const dualCameraEmitter =
+  Platform.OS === 'android' && DualCameraModule
+    ? new NativeEventEmitter(DualCameraModule)
+    : null;
+
+export interface ImuSample {
+  accelX: number;
+  accelY: number;
+  accelZ: number;
+  gyroX: number;
+  gyroY: number;
+  gyroZ: number;
+  pitchDeg: number;
+  rollDeg: number;
+  timestamp: number;
+}
 
 export const DualCameraPreview =
   Platform.OS === 'android'
@@ -171,6 +193,59 @@ class DualCameraService {
       return await DualCameraModule.clearOldRecordings();
     }
     return 0;
+  }
+
+  /**
+   * Keeps the device screen awake while mounted in the phone holder during calibration & live test
+   */
+  async setKeepScreenAwake(enabled: boolean): Promise<void> {
+    if (Platform.OS === 'android' && DualCameraModule?.setKeepScreenAwake) {
+      try {
+        await DualCameraModule.setKeepScreenAwake(enabled);
+      } catch (e) {
+        console.warn('[DualCameraService] setKeepScreenAwake warning:', e);
+      }
+    }
+  }
+
+  /**
+   * Checks whether Android LocationManager flags the latest fix as a mocked/spoofed location
+   */
+  async checkMockLocationStatus(): Promise<boolean> {
+    if (Platform.OS === 'android' && DualCameraModule?.checkMockLocationStatus) {
+      try {
+        return Boolean(await DualCameraModule.checkMockLocationStatus());
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Subscribes to throttled (~5 Hz) Accelerometer + Gyroscope samples on Android
+   */
+  subscribeToImu(listener: (sample: ImuSample) => void): () => void {
+    if (Platform.OS !== 'android' || !dualCameraEmitter || !DualCameraModule?.startImuMonitoring) {
+      return () => {};
+    }
+
+    const subscription = dualCameraEmitter.addListener('DualCameraImuSample', (raw: ImuSample) => {
+      if (raw && typeof raw.pitchDeg === 'number') {
+        listener(raw);
+      }
+    });
+
+    DualCameraModule.startImuMonitoring().catch((e: any) => {
+      console.warn('[DualCameraService] startImuMonitoring warning:', e);
+    });
+
+    return () => {
+      subscription.remove();
+      if (dualCameraEmitter.listenerCount('DualCameraImuSample') === 0) {
+        DualCameraModule.stopImuMonitoring?.().catch(() => {});
+      }
+    };
   }
 }
 

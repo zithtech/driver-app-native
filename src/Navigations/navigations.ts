@@ -20,6 +20,8 @@ export const VideoKYCCall_Nav = 'VideoKYCCallScreen';
 /* 🚗 GUIDED VIDEO DRIVING TEST MODULE */
 export const DrivingTestIntro_Nav = 'DrivingTestIntroScreen';
 export const DeviceCompatibilityCheck_Nav = 'DeviceCompatibilityCheckScreen';
+export const NearbyGroundSelection_Nav = 'NearbyGroundSelectionScreen';
+export const MountCalibration_Nav = 'MountCalibrationScreen';
 export const LiveDrivingTest_Nav = 'LiveDrivingTestScreen';
 export const DrivingTestCompletion_Nav = 'DrivingTestCompletionScreen';
 export const DrivingTestResult_Nav = 'DrivingTestResultScreen';
